@@ -117,7 +117,6 @@ def _fir(samples: np.ndarray, ir: np.ndarray) -> np.ndarray:
 
 def _communication_settings(q: float, sample_rate: int) -> tuple[float, float, float, np.ndarray]:
     """The character and band parameters of ``quality``, plus the FIR that produces them."""
-    import numpy as np
 
     character = max(0.0, (0.8 - q) / 0.8) ** 0.8
     high_open = min(20000.0, sample_rate / 2.0 * 0.95)
@@ -137,9 +136,7 @@ def _communication_settings(q: float, sample_rate: int) -> tuple[float, float, f
     return character, low, high, _communication_ir(low, high, 9.0 * character, sample_rate)
 
 
-def _communication_chunk(
-    x: np.ndarray, sample_rate: int, character: float, low: float, high: float, ir: np.ndarray, t0: float
-) -> np.ndarray:
+def _communication_chunk(x: np.ndarray, sample_rate: int, character: float, low: float, high: float, ir: np.ndarray, t0: float) -> np.ndarray:
     """One block of the communication channel; ``t0`` keeps the modulators in phase across blocks."""
     import numpy as np
 

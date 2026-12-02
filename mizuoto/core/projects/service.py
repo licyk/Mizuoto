@@ -650,9 +650,8 @@ class ProjectService:
         fmt = req.format or project.format
         mode = req.mode
 
-        if mode == "multitrack":
-            if fmt not in ("wav", "flac"):
-                raise ValidationError("Multitrack export requires WAV or FLAC")
+        if mode == "multitrack" and fmt not in ("wav", "flac"):
+            raise ValidationError("Multitrack export requires WAV or FLAC")
 
         major_speakers = [s for s in project.speakers if s.role_type == "major"]
 
@@ -701,11 +700,13 @@ class ProjectService:
                     pieces.append(np.zeros(pause, dtype=np.float32))
                 position += pause
 
-            chapters.append({
-                "id": chapter.id,
-                "title": chapter.title,
-                "start": round(position / rate, 3),
-            })
+            chapters.append(
+                {
+                    "id": chapter.id,
+                    "title": chapter.title,
+                    "start": round(position / rate, 3),
+                }
+            )
 
             for li, line in enumerate(lines):
                 ctx.check_cancel()
@@ -719,13 +720,15 @@ class ProjectService:
                 audio, _ = decode(self._outputs.path_of(take.output_id), rate)
                 speaker = self.speaker_of(project, line)
 
-                cues.append({
-                    "line": line.id,
-                    "start": round(position / rate, 3),
-                    "end": round((position + len(audio)) / rate, 3),
-                    "text": line.text,
-                    "speaker": speaker.name if speaker else None,
-                })
+                cues.append(
+                    {
+                        "line": line.id,
+                        "start": round(position / rate, 3),
+                        "end": round((position + len(audio)) / rate, 3),
+                        "text": line.text,
+                        "speaker": speaker.name if speaker else None,
+                    }
+                )
 
                 if mode == "single":
                     pieces.append(audio)
@@ -735,22 +738,12 @@ class ProjectService:
                 position += len(audio)
 
                 if li < len(lines) - 1:
-                    pause = (
-                        line.pause_ms
-                        if line.pause_ms is not None
-                        else (
-                            project.paragraph_pause_ms
-                            if line.ends_paragraph
-                            else project.line_pause_ms
-                        )
-                    )
+                    pause = line.pause_ms if line.pause_ms is not None else (project.paragraph_pause_ms if line.ends_paragraph else project.line_pause_ms)
 
                     pause_samples = int(rate * pause / 1000)
 
                     if mode == "single":
-                        pieces.append(
-                            np.zeros(pause_samples, dtype=np.float32)
-                        )
+                        pieces.append(np.zeros(pause_samples, dtype=np.float32))
 
                     position += pause_samples
 
@@ -758,13 +751,10 @@ class ProjectService:
                 ctx.progress(done / max(total, 1))
 
         if mode == "single":
-            audio = dsp.sanitize(
-                np.concatenate(pieces)
-                if pieces
-                else np.zeros(0, dtype=np.float32)
-            )
+            audio = dsp.sanitize(np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32))
 
         else:
+
             def delay_of(speaker: Speaker | None) -> int:
                 """Samples of silence before a speaker's lines: its low-level ``delay_ms`` trim."""
                 return max(0, round(speaker.delay_ms * rate / 1000)) if speaker else 0
@@ -813,11 +803,7 @@ class ProjectService:
                 audio = dsp.limit(audio)
 
         single = len(parts) == 1 and len(project.chapters) > 1
-        title = (
-            f"{project.name} — {parts[0][0].title}"
-            if single and parts[0][0].title
-            else project.name
-        )
+        title = f"{project.name} — {parts[0][0].title}" if single and parts[0][0].title else project.name
 
         # What each channel holds: index 0 of a multitrack is the narration and minor roles.
         channels = (
@@ -827,11 +813,14 @@ class ProjectService:
             else []
         )
 
-        path = self._outputs.new_path({
-            "voice": project.slug,
-            "model": "project",
-            "engine": "project",
-        }, fmt)
+        path = self._outputs.new_path(
+            {
+                "voice": project.slug,
+                "model": "project",
+                "engine": "project",
+            },
+            fmt,
+        )
 
         encode(audio, rate, path, fmt)
 
@@ -850,9 +839,7 @@ class ProjectService:
                 "project": project.id,
                 "chapters": chapters,
                 "cues": cues,
-                "speakers": sorted({
-                    c["speaker"] for c in cues if c["speaker"]
-                }),
+                "speakers": sorted({c["speaker"] for c in cues if c["speaker"]}),
                 "names": names,
                 "mode": mode,
                 "speaker_channels": speaker_channels,

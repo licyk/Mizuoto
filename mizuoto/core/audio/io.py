@@ -84,9 +84,7 @@ def _frames(samples: np.ndarray, sample_rate: int, layout: str, size: int = 1 <<
 
     for start in range(0, data.shape[1], size):
         chunk = data[:, start : start + size]
-        frame = av.AudioFrame.from_ndarray(
-            chunk, format="fltp", layout=layout
-        )
+        frame = av.AudioFrame.from_ndarray(chunk, format="fltp", layout=layout)
         frame.sample_rate = sample_rate
         yield frame
 
@@ -151,6 +149,7 @@ def encode(samples: np.ndarray, sample_rate: int, path: Path, fmt: OutputFormat 
             c.mux(packet)
     tmp.replace(path)
     return path
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
