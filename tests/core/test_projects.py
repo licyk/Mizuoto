@@ -28,6 +28,19 @@ def make(services, **kw):
     return services.projects.create(ProjectInput(**kw))
 
 
+def channels_of(path: Path):
+    """A file's channels as (channels, samples): where a speaker landed in the mix."""
+    import av
+    import numpy as np
+
+    with av.open(str(path)) as c:
+        stream = c.streams.audio[0]
+        resampler = av.AudioResampler(format="fltp", layout=stream.layout.name, rate=stream.rate)
+        parts = [f.to_ndarray() for frame in c.decode(stream) for f in resampler.resample(frame)]
+        parts += [f.to_ndarray() for f in resampler.resample(None)]
+    return np.concatenate(parts, axis=1)
+
+
 def test_import_a_script_with_dialogue(services):
     p = make(services)
     p = services.projects.import_script(p.id, ScriptImport(text=SCRIPT))
@@ -153,6 +166,21 @@ def test_a_speakers_settings_outlive_a_change_of_model(services):
     assert services.projects.request_for(services.projects.update(p.id, cast).id, line).engine_options == {"delay_ms": 5}
 
 
+def test_saving_a_draft_keeps_the_take_the_render_chose(services):
+    # The editor sends no take id (``null``): a render or a take switch moves the line's take, and a
+    # draft saved afterwards must not move it back to the id the page was loaded with.
+    p = make(services)
+    p = services.projects.import_script(p.id, ScriptImport(text="Hello."))
+    assert services.projects.render(p.id, wait=True).result["failed"] == 0
+    take = services.projects.get(p.id).chapters[0].lines[0].take
+    edit = services.projects.editable(services.projects.get(p.id))
+    edit.chapters[0].lines[0].text = "Hello again."
+    edit.chapters[0].lines[0].take = None
+    p = services.projects.update(p.id, edit)
+    assert p.chapters[0].lines[0].take == take
+    assert p.chapters[0].lines[0].text == "Hello again."
+
+
 def test_checks_and_delete(services):
     p = make(services)
     edit = services.projects.editable(services.projects.import_script(p.id, ScriptImport(text="One.\nTwo.")))
@@ -180,6 +208,47 @@ def test_checks_and_delete(services):
     with pytest.raises(NotFoundError):
         services.outputs.get(takes[0])
     assert [s.name for s in services.projects.list_projects()] == ["No model"]
+
+
+def test_export_places_and_separates_speakers(services):
+    import numpy as np
+
+    speakers = [
+        Speaker(id="narrator", name="Narrator", preset="alto", role_type="narration"),
+        Speaker(id="alice", name="Alice", preset="soprano", role_type="major", position=-50.0),
+        Speaker(id="bob", name="Bob", preset="bass", role_type="major", position=50.0, distance=25.0),
+    ]
+    p = make(services, speakers=speakers)
+    p = services.projects.import_script(p.id, ScriptImport(text="Alice: Left.\nBob: Right.\nDone."))
+    job = services.projects.render(p.id, wait=True)
+    assert job.state == "completed" and job.result["failed"] == 0
+
+    def rms(audio, channel, cue, rate):
+        a, b = int(cue["start"] * rate), int(cue["end"] * rate)
+        return float(np.sqrt(np.mean(audio[channel, a:b].astype(np.float64) ** 2)))
+
+    stereo = services.outputs.get(services.projects.export(p.id, ExportRequest(mode="stereo"), wait=True).result["output_id"])
+    audio = channels_of(Path(stereo.path))
+    cues = {cue["speaker"]: cue for cue in stereo.meta["cues"]}
+    rate = probe(Path(stereo.path)).sample_rate
+    assert audio.shape[0] == 2 and stereo.meta["channel_count"] == 2
+    # Hard left and hard right, and a narrator in the middle of both channels.
+    assert rms(audio, 0, cues["Alice"], rate) > 0 and rms(audio, 1, cues["Alice"], rate) == 0
+    assert rms(audio, 1, cues["Bob"], rate) > 0 and rms(audio, 0, cues["Bob"], rate) == 0
+    assert np.isclose(rms(audio, 0, cues["Narrator"], rate), rms(audio, 1, cues["Narrator"], rate), rtol=0.01)
+
+    multi = services.outputs.get(services.projects.export(p.id, ExportRequest(mode="multitrack"), wait=True).result["output_id"])
+    audio = channels_of(Path(multi.path))
+    cues = {cue["speaker"]: cue for cue in multi.meta["cues"]}
+    assert probe(Path(multi.path)).channels == 3 and multi.meta["speaker_channels"] == {"alice": 1, "bob": 2}
+    assert [c["kind"] for c in multi.meta["channels"]] == ["mix", "speaker", "speaker"]
+    for speaker, channel in (("Alice", 1), ("Bob", 2)):
+        others = [c for c in range(3) if c != channel]
+        assert rms(audio, channel, cues[speaker], rate) > 0
+        assert all(rms(audio, c, cues[speaker], rate) == 0 for c in others), f"{speaker} leaked out of channel {channel}"
+    assert rms(audio, 0, cues["Narrator"], rate) > 0 and multi.meta["mode"] == "multitrack"
+    # A multitrack export needs a container that keeps its channels.
+    assert services.projects.export(p.id, ExportRequest(mode="multitrack", format="mp3"), wait=True).state == "failed"
 
 
 def test_render_on_the_server_batches_lines(make_services):

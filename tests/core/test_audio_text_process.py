@@ -53,6 +53,44 @@ def test_assemble_normalize_peaks():
     assert len(dsp.peaks(TONE, 10)) == 20
 
 
+def test_a_room_is_the_same_room_at_any_sample_rate():
+    # A raw noise burst has peaks a few hertz wide: one landing on a voice's pitch made the room
+    # louder than the voice, and differently at 24 kHz and 48 kHz. Its wet level must agree instead.
+    rng = np.random.default_rng(0)
+    ratios = {}
+    for rate in (24000, 48000):
+        x = (0.1 * rng.standard_normal(rate)).astype(np.float32)
+        wet = dsp.reverb(x, rate, 0.0)
+        ratios[rate] = float(np.sqrt(np.mean(wet.astype(np.float64) ** 2))) / float(np.sqrt(np.mean(x.astype(np.float64) ** 2)))
+        assert len(wet) > len(x), "the tail rings past the source"
+    assert ratios[24000] == pytest.approx(ratios[48000], rel=0.15)
+    assert 0.2 < ratios[24000] < 0.8
+    x = (0.1 * rng.standard_normal(48000)).astype(np.float32)
+    assert len(dsp.reverb(x, 48000, 100.0)) == len(x), "open air is dry"
+    assert len(dsp.spatialize(x, 48000, space=0.0)) > len(x)
+
+
+def test_communication_quality_limits_the_band_and_keeps_100_untouched():
+    rate = 48000
+    rng = np.random.default_rng(11)
+    x = (0.2 * rng.standard_normal(rate)).astype(np.float32)
+    assert np.array_equal(dsp.communication(x, rate, 100.0), x), "100 leaves the voice untouched"
+    y = dsp.communication(x, rate, 0.0)
+    assert y.shape == x.shape and np.isfinite(y).all() and float(np.abs(y).max()) <= 1.0
+
+    def share(samples: np.ndarray, low: float, high: float) -> float:
+        power = np.abs(np.fft.rfft(samples)) ** 2
+        freqs = np.fft.rfftfreq(len(samples), 1.0 / rate)
+        return float(power[(freqs >= low) & (freqs < high)].sum() / max(power.sum(), 1e-12))
+
+    # The old handset is a 300–3400 Hz band with a midrange bump, not a noise layer.
+    assert share(y, 0, 150) < share(x, 0, 150) * 0.2
+    assert share(y, 5000, 20000) < share(x, 5000, 20000) * 0.1
+    assert share(y, 1000, 2000) > share(x, 1000, 2000) * 1.5
+    # Silence stays silent: the trace of line noise is gated by the voice.
+    assert float(np.abs(dsp.communication(np.zeros(rate, dtype=np.float32), rate, 0.0)).max()) == 0.0
+
+
 def test_segment():
     assert segment("") == []
     assert segment("今天天气不错。我们出去走走吧！", 8) == ["今天天气不错。", "我们出去走走吧！"]
