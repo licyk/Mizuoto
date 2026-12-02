@@ -70,49 +70,77 @@ def decode(path: Path, sample_rate: int | None = None) -> tuple[np.ndarray, int]
     return samples, rate
 
 
-def _frames(samples: np.ndarray, sample_rate: int, size: int = 1 << 16) -> Any:
+def _frames(samples: np.ndarray, sample_rate: int, layout: str, size: int = 1 << 16) -> Any:
     import av
     import numpy as np
 
-    data = np.ascontiguousarray(samples, dtype=np.float32).reshape(-1)
-    for start in range(0, len(data), size):
-        frame = av.AudioFrame.from_ndarray(data[start : start + size].reshape(1, -1), format="flt", layout="mono")
+    data = np.asarray(samples, dtype=np.float32)
+    channels = 1 if data.ndim == 1 else data.shape[1]
+    if data.ndim not in (1, 2) or channels < 1:
+        raise ValidationError("Audio must have shape (samples,) or (samples, channels)")
+    if data.ndim == 1:
+        data = data.reshape(-1, 1)
+    data = np.ascontiguousarray(data.T)
+
+    for start in range(0, data.shape[1], size):
+        chunk = data[:, start : start + size]
+        frame = av.AudioFrame.from_ndarray(
+            chunk, format="fltp", layout=layout
+        )
         frame.sample_rate = sample_rate
         yield frame
 
 
 def resample(samples: np.ndarray, sample_rate: int, target: int) -> np.ndarray:
-    """Resample with libswresample."""
+    """Resample mono audio with libswresample."""
     import av
     import numpy as np
 
     if sample_rate == target or len(samples) == 0:
         return np.asarray(samples, dtype=np.float32)
     rs = av.AudioResampler(format="flt", layout="mono", rate=target)
-    parts = [f.to_ndarray().reshape(-1) for frame in _frames(samples, sample_rate) for f in rs.resample(frame)]
+    parts = [f.to_ndarray().reshape(-1) for frame in _frames(samples, sample_rate, "mono") for f in rs.resample(frame)]
     parts += [f.to_ndarray().reshape(-1) for f in rs.resample(None)]
     return np.concatenate(parts).astype(np.float32, copy=False) if parts else np.zeros(0, dtype=np.float32)
 
 
 def encode(samples: np.ndarray, sample_rate: int, path: Path, fmt: OutputFormat | str) -> Path:
-    """Write ``samples`` to ``path`` as ``fmt``. Opus is always 48 kHz; MP3 snaps to a rate it supports."""
+    """Write mono, stereo, or multichannel float samples to an audio file."""
     import av
+    import numpy as np
 
     if fmt not in FORMATS:
         raise ValidationError(f"Unknown audio format: {fmt}", {"formats": sorted(FORMATS)})
+
+    data = np.asarray(samples, dtype=np.float32)
+    channels = 1 if data.ndim == 1 else data.shape[1] if data.ndim == 2 else 0
+    if channels < 1:
+        raise ValidationError("Audio must have shape (samples,) or (samples, channels)")
+
+    if channels > 2 and fmt not in ("wav", "flac"):
+        raise ValidationError("Multichannel audio export requires WAV or FLAC")
+
+    # A multitrack export's channels are speakers, not a surround field: name the layouts that have no
+    # LFE so a DAW does not treat a character's channel as a subwoofer.
+    layouts = {1: "mono", 2: "stereo", 3: "3.0", 4: "4.0", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}
+    layout = layouts.get(channels)
+    if layout is None:
+        raise ValidationError(f"Unsupported channel count: {channels}")
+
     container_fmt, codec, fixed = FORMATS[fmt]
     rate = fixed or sample_rate
     if fmt == "mp3" and rate not in MP3_RATES:
         rate = min(MP3_RATES, key=lambda r: abs(r - sample_rate))
+
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     with av.open(str(tmp), "w", format=container_fmt) as c:
         stream = c.add_stream(codec, rate=rate)
-        assert isinstance(stream, av.AudioStream)  # FORMATS names audio codecs only
-        stream.layout = "mono"
+        assert isinstance(stream, av.AudioStream)
+        stream.layout = layout
         target_format = stream.codec_context.format.name if stream.codec_context.format else "s16"
-        rs = av.AudioResampler(format=target_format, layout="mono", rate=rate)
-        for frame in _frames(samples, sample_rate):
+        rs = av.AudioResampler(format=target_format, layout=layout, rate=rate)
+        for frame in _frames(data, sample_rate, layout):
             for out in rs.resample(frame):
                 for packet in stream.encode(out):
                     c.mux(packet)
@@ -123,7 +151,6 @@ def encode(samples: np.ndarray, sample_rate: int, path: Path, fmt: OutputFormat 
             c.mux(packet)
     tmp.replace(path)
     return path
-
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()

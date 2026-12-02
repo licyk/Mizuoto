@@ -30,7 +30,7 @@ const busy = computed(() => actions.create.isPending.value || actions.importScri
 function create() {
   error.value = null;
   actions.create.mutate(
-    { name: name.value.trim(), model: model.value, speakers: [{ id: 'narrator', name: t('projects.narrator') }] },
+    { name: name.value.trim(), model: model.value, speakers: [{ id: 'narrator', name: t('projects.narrator'), role_type: 'narration' }] },
     {
       onSuccess: (p) => {
         const done = (project: Project) => {

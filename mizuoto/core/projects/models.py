@@ -33,6 +33,30 @@ class Speaker(Record):
     params: CommonParams = Field(default_factory=CommonParams)
     engine_options: dict[str, Any] = Field(default_factory=dict)
 
+    # Post-processing settings (not part of TTS generation: changing them never re-synthesises a take).
+    role_type: Literal["narration", "major", "minor"] = "major"
+    """How the speaker is placed in a multitrack export: only ``major`` speakers get a channel of
+    their own (narration, minor and uncast lines share the first one). A project's narrator is set to
+    ``narration`` when it is made; everyone added afterwards is a ``major`` character by default."""
+    position: float = Field(default=0.0, ge=-50, le=50)
+    """Where the speaker stands: -50 hard left, 0 centre, 50 hard right."""
+    distance: float = Field(default=0.0, ge=-50, le=50)
+    """How far away the speaker is: -50 close and louder, 0 where the voice sits, 50 far and quietest."""
+    space: float = Field(default=100.0, ge=0, le=100)
+    """Where the speaker is heard: 0 a small, close room (strong reverb), 100 open air (dry)."""
+    quality: float = Field(default=100.0, ge=0, le=100)
+    """Communication quality of the voice: 0 an old telephone handset (narrow, midrangy, a little
+    distorted), 50 a mobile call, 100 untouched. Only the stereo export applies it; a multitrack
+    stays dry."""
+
+    # Low-level trims on top of the controls above, for API clients; the web UI edits the controls.
+    gain_db: float = 0.0
+    """A level trim in dB: added to the level ``distance`` gives."""
+    pan: float = 0.0
+    """A pan trim in [-1, 1]: added to the pan ``position`` gives, then clipped."""
+    delay_ms: int = 0
+    """Silence before the speaker's lines, for nudging a channel without moving the others."""
+
 
 class Take(Record):
     """One rendering of a line: an output of kind ``line`` and what it was made from."""
@@ -99,7 +123,7 @@ class Project(Record):
     chapter_pause_ms: int = Field(default=2000, ge=0, le=60000)
     """Between chapters when the whole project is exported as one file."""
     format: OutputFormatName = "wav"
-    sample_rate: int = Field(default=24000, ge=8000, le=192000)
+    sample_rate: int = Field(default=48000, ge=8000, le=192000)
     """Every take is resampled to it when exported (speakers may use models of different rates)."""
     normalize: Literal["none", "peak", "loudness"] = "loudness"
     stats: ProjectStats = Field(default_factory=ProjectStats)
@@ -140,7 +164,7 @@ class ProjectInput(Record):
     paragraph_pause_ms: int = Field(default=800, ge=0, le=60000)
     chapter_pause_ms: int = Field(default=2000, ge=0, le=60000)
     format: OutputFormatName = "wav"
-    sample_rate: int = Field(default=24000, ge=8000, le=192000)
+    sample_rate: int = Field(default=48000, ge=8000, le=192000)
     normalize: Literal["none", "peak", "loudness"] = "loudness"
 
 
@@ -177,3 +201,6 @@ class ExportRequest(Record):
     allow_missing: bool = False
     """Export what is rendered instead of refusing: a line changed since its take keeps that take; a line
     never rendered is left out."""
+    mode: Literal["single", "stereo", "multitrack"] = "single"
+    """Layout: the legacy single track, a stereo mix placed by each speaker's position, distance and space,
+    or one channel per major speaker (the narration and minor roles share the first)."""

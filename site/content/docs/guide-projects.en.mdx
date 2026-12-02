@@ -135,6 +135,8 @@ At the top of **Cast**, the **Project** part holds the project's **Model**, **Pr
 - **Language**: **The project's language**, or one of the model's languages.
 - **How it speaks**: a style instruction for each of this speaker's lines (only when the model takes instructions).
 - **Parameters**: the same panel as in Speak; it shows **N set** when you changed some.
+- **Character role**: **Narration**, **Major character** or **Minor character**. In a multitrack export only the major characters get a channel of their own; narration, minor roles and lines without a speaker share the first one.
+- **Audio post-processing** (expand it): **Position** (-50 left channel only, 0 centre, 50 right channel only), **Distance** (-50 nearest at about +6 dB, 0 where the voice sits, 50 furthest at about -24 dB), **Space** (0 a small room with clear reverb, 100 open air with almost none) and **Communication quality** (0 almost unrecognisable noise; 20–30 an uncanny electronic voice; 40–50 an old telephone; 70–80 a mobile call; 100 modern HD, untouched). These sliders shape the **stereo** export only; a **multitrack** stays dry for DaVinci Resolve and the like. They are not part of rendering, so changing them never makes a line stale.
 
 A speaker's settings stay when its model (or the project's) changes, so choosing the first model again brings them back. Each line's request carries only the style instruction, parameters and engine options its model takes; the rest are kept but not used. A kept instruction the model does not follow (or not with this voice) says so under the field, and **Add a style instruction** is not offered for that speaker's lines. A preset speaker or a language the new model lacks is marked on the card: those decide what is said, so the lines fail until you choose again.
 
@@ -152,6 +154,8 @@ Two buttons at the bottom of the page:
 
 - **Render chapter (N)**: renders every line of the open chapter that is not **Rendered** (not rendered, changed or failed).
 - **Render all (N)**: the same for the whole project.
+
+**Skip rendered lines**, to the left of the buttons, is on by default: only lines without a current take are rendered, and the count is what is left. Turn it off to render everything again (a new take per line); the count then becomes the chapter's or the project's line total.
 
 Rendering is one **Render a project** job with a step per chapter. It submits an ordinary speak job per line and keeps up to 8 of them queued, so that **Settings › Speech › Run waiting requests together** can run lines with the same model, voice and settings, differing only in their text, as one batch (on engines that take batches, such as Qwen3-TTS, GPT-SoVITS and OmniVoice). Those speak jobs do not announce themselves one by one; the render announces itself once when it ends.
 
@@ -175,7 +179,8 @@ The **Export** tab:
 | **Pause after a paragraph (ms)** | 800 | Silence after a line that ends a paragraph |
 | **Pause between chapters (ms)** | 2000 | Silence between chapters when several are exported together |
 | **Format** | WAV | WAV, FLAC, MP3, OGG, M4A |
-| **Sample rate** | 24000 | Every take is resampled to it (speakers' models may differ in rate) |
+| **Export mode** | **Mono** | **Mono**: every take joined as it is (the old behaviour). **Stereo**: a mix that places each speaker by position, distance and space. **Multitrack**: WAV or FLAC only; the first channel holds the narration, the minor roles and the uncast lines, then one channel per major character in cast order (at most 7 major characters) |
+| **Sample rate** | 48000 | Every take is resampled to it (speakers' models may differ in rate) |
 | **Level each take** | **By loudness** | **By loudness**, **By peak** or **As made**; applied when each line is rendered |
 
 **Export what is rendered**: off (the default), every line of what you export must be **Rendered**, else the export is refused; on, lines never rendered are left out and lines changed since their take use the take they have.
@@ -200,7 +205,7 @@ Exporting is an **Export a project** job. The file then appears under **Exported
 | `mizuoto project cast <project> <speaker-id> [--name] [-m] [-v] [--preset] [-l] [--instruct] [-p name=value] [-O name=value] [--remove]` | Add, change or remove a speaker; a new id adds one, `''` clears a value |
 | `mizuoto project set <project> [--name] [-m] [-l] [--line-pause] [--paragraph-pause] [--chapter-pause] [-f] [--sample-rate] [--normalize]` | Change the project's settings |
 | `mizuoto project render <project> [-c chapter-id] [--line line-id] [--force]` | Render the lines without a current take; `--force` renders current ones too |
-| `mizuoto project export <project> [-o file] [-c chapter-id] [-f format] [--srt file] [--allow-missing]` | Export; `--srt` writes `.srt` or `.vtt` subtitles |
+| `mizuoto project export <project> [-o file] [-c chapter-id] [-f format] [--mode single\|stereo\|multitrack] [--srt file] [--allow-missing]` | Export; `--mode` picks the layout, `--srt` writes `.srt` or `.vtt` subtitles |
 | `mizuoto project show <project>` | The cast and each line's state (with chapter and line ids) |
 | `mizuoto project script <project>` | Print the project as a script that imports back |
 | `mizuoto project list` | List the projects |

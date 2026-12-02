@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import typer
 
@@ -44,7 +44,7 @@ def project_new(
     from mizuoto.core.projects.models import ProjectInput, ScriptImport, Speaker
 
     with open_services() as services:
-        narrator = Speaker(id="narrator", name="Narrator", voice=voice, preset=preset)
+        narrator = Speaker(id="narrator", name="Narrator", voice=voice, preset=preset, role_type="narration")
         project = services.projects.create(ProjectInput(name=name, model=model, language=lang, speakers=[narrator]))
         if script is not None:
             project = services.projects.import_script(project.id, ScriptImport(text=script.read_text(encoding="utf-8"), split=split))  # ty: ignore[invalid-argument-type]
@@ -228,6 +228,10 @@ def project_export(
     fmt: Annotated[str | None, typer.Option("--format", "-f", help=f"One of {', '.join(FORMATS)}")] = None,
     srt: Annotated[Path | None, typer.Option("--srt", help="Write the lines as subtitles here (.srt or .vtt)")] = None,
     allow_missing: Annotated[bool, typer.Option("--allow-missing", help="Export what is rendered: changed lines keep their old take, unrendered ones are left out")] = False,
+    mode: Annotated[
+        Literal["single", "stereo", "multitrack"],
+        typer.Option("--mode", help="single: one track; stereo: placed and mixed; multitrack: one channel per major speaker (WAV or FLAC)"),
+    ] = "single",
     json_output: Annotated[bool, typer.Option("--json", help="Print JSON")] = False,
 ) -> None:
     """Join the takes into one file (the whole project, or chapters)."""
@@ -239,7 +243,7 @@ def project_export(
     if fmt is not None and fmt not in FORMATS:
         raise typer.BadParameter(f"--format must be one of {', '.join(FORMATS)}")
     with open_services() as services:
-        req = ExportRequest(chapters=chapter or None, format=fmt, allow_missing=allow_missing)
+        req = ExportRequest(chapters=chapter or None, format=fmt, allow_missing=allow_missing, mode=mode)
         with job_progress(services, enabled=not json_output):
             job = services.projects.export(project, req, wait=True, origin="cli")
         if job.state == "completed" and job.result:

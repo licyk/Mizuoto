@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { urls } from '@/api/client';
 import { useOutputs } from '@/api/queries/outputs';
@@ -18,6 +18,7 @@ import { usePlayerStore } from '@/stores/player';
 import {
   AppButton,
   AppDialog,
+  Checkbox,
   AppIcon,
   AppMenu,
   AxisPanes,
@@ -80,7 +81,9 @@ function toInput(p: Project): Draft {
     chapters: p.chapters.map((c) => ({
       id: c.id,
       title: c.title ?? '',
-      lines: c.lines.map((l) => ({ id: l.id, text: l.text, speaker: l.speaker ?? null, instruct: l.instruct, params: { ...l.params }, pause_ms: l.pause_ms, ends_paragraph: l.ends_paragraph, take: l.take })),
+      // The take in use is the server's: a render or a take switch moves it, and a draft saved with an
+      // older id would move it back. ``null`` keeps whatever the line has now.
+      lines: c.lines.map((l) => ({ id: l.id, text: l.text, speaker: l.speaker ?? null, instruct: l.instruct, params: { ...l.params }, pause_ms: l.pause_ms, ends_paragraph: l.ends_paragraph, take: null })),
     })),
     line_pause_ms: p.line_pause_ms,
     paragraph_pause_ms: p.paragraph_pause_ms,
@@ -274,7 +277,19 @@ async function onLineMenu(l: DraftLine, id: string) {
       onError(e);
     }
   } else if (id.startsWith('take:')) {
-    actions.useTake.mutate({ id: props.id, line: l.id, output: id.slice(5) }, { onError });
+    // The player keeps one loaded track: its key names the taken output, so a switch has to restart it
+    // with the new take instead of toggling the old one.
+    const wasPlaying = player.state.track?.key?.startsWith(`${lineKey(l)}:`) ?? false;
+    actions.useTake.mutate(
+      { id: props.id, line: l.id, output: id.slice(5) },
+      {
+        onError,
+        onSuccess: async () => {
+          await nextTick();
+          if (wasPlaying) void play(l);
+        },
+      },
+    );
   }
 }
 /** Take a line's style instruction away (the line speaks in its speaker's style again). */
@@ -285,7 +300,8 @@ function removeInstruct(l: DraftLine) {
     changed();
   }
 }
-const takeKey = (l: DraftLine) => `project:${props.id}:${l.id}`;
+const lineKey = (l: DraftLine) => `project:${props.id}:${l.id}`;
+const takeKey = (l: DraftLine) => `${lineKey(l)}:${serverLines.value.get(l.id)?.take ?? ''}`;
 function play(l: DraftLine) {
   const take = serverLines.value.get(l.id)?.take;
   if (take) player.play({ key: takeKey(l), url: urls.output(take), label: l.text });
@@ -294,9 +310,10 @@ function play(l: DraftLine) {
 // -- rendering ---------------------------------------------------------------------------------------
 const renderJob = computed(() => jobs.active.find((j) => j.kind === 'project_render' && (j.request as Record<string, unknown>).project === server.value?.id) ?? null);
 const exportJob = computed(() => jobs.active.find((j) => j.kind === 'project_export' && (j.request as Record<string, unknown>).project === server.value?.id) ?? null);
-const todo = (lines: DraftLine[]) => lines.filter((l) => l.text.trim() && stateOf(l) !== 'rendered').length;
-const chapterTodo = computed(() => (chapter.value ? todo(chapter.value.lines) : 0));
-const allTodo = computed(() => chapters.value.reduce((n, c) => n + todo(c.lines), 0));
+const todo = (lines: DraftLine[], force = false) => lines.filter((l) => l.text.trim() && (force || stateOf(l) !== 'rendered')).length;
+const skipRendered = ref(true);
+const chapterTodo = computed(() => (chapter.value ? todo(chapter.value.lines, !skipRendered.value) : 0));
+const allTodo = computed(() => chapters.value.reduce((n, c) => n + todo(c.lines, !skipRendered.value), 0));
 async function render(body: { chapters?: string[]; lines?: string[]; force?: boolean }) {
   await save();
   actions.render.mutate({ id: props.id, body }, { onError });
@@ -356,10 +373,29 @@ async function runImport() {
 const exportsQuery = useOutputs(() => ({ kind: 'project' }));
 const exports = computed(() => (exportsQuery.data.value?.items ?? []).filter((o) => (o.meta as Record<string, unknown>).project === server.value?.id));
 const allowMissing = ref(false);
+const exportMode = ref<'single' | 'stereo' | 'multitrack'>('single');
+const exportModeOptions = computed(() =>
+  (['single', 'stereo', 'multitrack'] as const).map((v) => ({
+    value: v,
+    label: t(`projects.exportModes.${v}`),
+  })),
+);
+
 async function exportAudio(chapterIds: string[] | null) {
   await save();
-  actions.exportAudio.mutate({ id: props.id, body: { chapters: chapterIds, allow_missing: allowMissing.value } }, { onError });
+  actions.exportAudio.mutate(
+    {
+      id: props.id,
+      body: {
+        chapters: chapterIds,
+        allow_missing: allowMissing.value,
+        mode: exportMode.value,
+      },
+    },
+    { onError },
+  );
 }
+
 function setting<K extends keyof Draft>(key: K, value: Draft[K]) {
   if (!draft.value) return;
   draft.value[key] = value;
@@ -539,11 +575,17 @@ function remove() {
           <Surface :level="0" shape="large" class="section">
             <h2 class="type-title-medium">{{ t('projects.exportSettings') }}</h2>
             <div class="grid">
+              <SelectField
+                v-model="exportMode"
+                :label="t('projects.exportMode')"
+                :options="exportModeOptions"
+                :supporting-text="exportMode === 'multitrack' ? t('projects.exportModeHint') : ''"
+              />
               <TextField :model-value="draft.line_pause_ms" type="number" :min="0" :max="60000" :label="t('projects.linePause')" @update:model-value="setting('line_pause_ms', Number($event) || 0)" />
               <TextField :model-value="draft.paragraph_pause_ms" type="number" :min="0" :max="60000" :label="t('projects.paragraphPause')" @update:model-value="setting('paragraph_pause_ms', Number($event) || 0)" />
               <TextField :model-value="draft.chapter_pause_ms" type="number" :min="0" :max="60000" :label="t('projects.chapterPause')" @update:model-value="setting('chapter_pause_ms', Number($event) || 0)" />
               <SelectField :model-value="draft.format ?? 'wav'" :label="t('projects.format')" :options="formatOptions" @update:model-value="setting('format', ($event ?? 'wav') as ProjectInput['format'])" />
-              <TextField :model-value="draft.sample_rate" type="number" :min="8000" :max="192000" :label="t('projects.sampleRate')" @update:model-value="setting('sample_rate', Number($event) || 24000)" />
+              <TextField :model-value="draft.sample_rate" type="number" :min="8000" :max="192000" :label="t('projects.sampleRate')" @update:model-value="setting('sample_rate', Number($event) || 48000)" />
               <SelectField :model-value="draft.normalize ?? 'loudness'" :label="t('projects.normalize')" :supporting-text="t('projects.normalizeHint')" :options="normalizeOptions" @update:model-value="setting('normalize', ($event ?? 'loudness') as ProjectInput['normalize'])" />
             </div>
             <Switch v-model="allowMissing" :label="t('projects.allowMissing')" :supporting-text="t('projects.allowMissingHint')" />
@@ -577,8 +619,9 @@ function remove() {
         <AppButton variant="text" :icon="icons.Trash2" :disabled="!server" @click="confirmDelete = true">{{ t('common.delete') }}</AppButton>
         <AppButton variant="text" :icon="icons.FileText" :disabled="!server" @click="importOpen = true">{{ t('projects.importScript') }}</AppButton>
         <span class="spacer" />
-        <AppButton variant="tonal" :icon="icons.Play" :disabled="!chapterTodo || !!renderJob" @click="chapter && render({ chapters: [chapter.id] })">{{ t('projects.renderChapter', { n: chapterTodo }) }}</AppButton>
-        <AppButton :icon="icons.AudioLines" :disabled="!allTodo || !!renderJob" :loading="actions.render.isPending.value" @click="render({})">{{ t('projects.renderAll', { n: allTodo }) }}</AppButton>
+        <Checkbox v-model="skipRendered" :label="t('projects.skipRendered')" dense />
+        <AppButton variant="tonal" :icon="icons.Play" :disabled="!chapterTodo || !!renderJob" @click="chapter && render({ chapters: [chapter.id], force: !skipRendered })">{{ t('projects.renderChapter', { n: chapterTodo }) }}</AppButton>
+        <AppButton :icon="icons.AudioLines" :disabled="!allTodo || !!renderJob" :loading="actions.render.isPending.value" @click="render({ force: !skipRendered })">{{ t('projects.renderAll', { n: allTodo }) }}</AppButton>
       </div>
     </PageFooter>
 

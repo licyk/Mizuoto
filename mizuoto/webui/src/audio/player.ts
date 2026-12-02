@@ -87,7 +87,9 @@ export class AudioPlayer {
 
   /** Play ``track`` from the start (side A), or toggle it when it is the one loaded. */
   async play(track: Track, side: Side = 'a'): Promise<void> {
-    if (this.state.track?.key === track.key && this.state.side === side) {
+    // The same key with another source is another take of the same line: load it, do not toggle the
+    // one still loaded.
+    if (this.state.track?.key === track.key && this.state.side === side && this.state.track.url === track.url) {
       await this.toggle();
       return;
     }

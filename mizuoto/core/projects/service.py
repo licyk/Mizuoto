@@ -362,7 +362,7 @@ class ProjectService:
                             while sid in {s.id for s in project.speakers}:
                                 sid += "-2"
                             if not project.speakers:
-                                project.speakers.append(Speaker(id="narrator", name="Narrator"))
+                                project.speakers.append(Speaker(id="narrator", name="Narrator", role_type="narration"))
                             project.speakers.append(Speaker(id=sid, name=name))
                             names[name.lower()] = sid
                         speaker = names[name.lower()]
@@ -648,52 +648,193 @@ class ProjectService:
         parts = self._export_lines(project, req)
         rate = project.sample_rate
         fmt = req.format or project.format
+        mode = req.mode
+
+        if mode == "multitrack":
+            if fmt not in ("wav", "flac"):
+                raise ValidationError("Multitrack export requires WAV or FLAC")
+
+        major_speakers = [s for s in project.speakers if s.role_type == "major"]
+
+        if mode == "multitrack" and len(major_speakers) > 7:
+            raise ValidationError(
+                "Multitrack export supports at most 7 major speakers",
+                {"major_speakers": len(major_speakers), "max": 7},
+            )
+
+        speaker_channels = {speaker.id: index + 1 for index, speaker in enumerate(major_speakers)} if mode == "multitrack" else {}
+        """Multitrack: channel 0 is the narration, the minor roles and the uncast lines; each major
+        speaker of the cast gets one channel of its own, in cast order."""
+
         pieces: list[np.ndarray] = []
         cues: list[dict[str, Any]] = []
         chapters: list[dict[str, Any]] = []
         tags: set[str] = set()
+        names = {s.id: s.name for s in project.speakers}
+
         position = 0
         total = sum(len(lines) for _, lines in parts)
         done = 0
-        names = {s.id: s.name for s in project.speakers}
+
+        tracks: dict[str, np.ndarray] = {}
+        track_speakers = {s.id: s for s in project.speakers}
+
+        def add(speaker: Speaker | None, start: int, audio: np.ndarray) -> None:
+            """Place a dry take on its speaker's track: its level and delay are applied when mixing."""
+            key = speaker.id if speaker else ""
+            end = start + len(audio)
+            track = tracks.get(key)
+            if track is None:
+                track = np.zeros(end, dtype=np.float32)
+            elif len(track) < end:
+                track = np.pad(track, (0, end - len(track)))
+            track[start:end] += audio
+            tracks[key] = track
+
         for chapter, lines in parts:
             if not lines:
                 continue
-            if pieces:
-                pieces.append(np.zeros(int(rate * project.chapter_pause_ms / 1000), np.float32))
-                position += len(pieces[-1])
-            chapters.append({"id": chapter.id, "title": chapter.title, "start": round(position / rate, 3)})
+
+            if position > 0:
+                pause = int(rate * project.chapter_pause_ms / 1000)
+                if mode == "single":
+                    pieces.append(np.zeros(pause, dtype=np.float32))
+                position += pause
+
+            chapters.append({
+                "id": chapter.id,
+                "title": chapter.title,
+                "start": round(position / rate, 3),
+            })
+
             for li, line in enumerate(lines):
                 ctx.check_cancel()
                 take = self._take(line)
+
                 if take is None:
                     continue
+
                 out = self._outputs.get(take.output_id)
                 tags.update(out.licence_tags)
                 audio, _ = decode(self._outputs.path_of(take.output_id), rate)
                 speaker = self.speaker_of(project, line)
-                cues.append(
-                    {
-                        "line": line.id,
-                        "start": round(position / rate, 3),
-                        "end": round((position + len(audio)) / rate, 3),
-                        "text": line.text,
-                        "speaker": speaker.name if speaker else None,
-                    }
-                )
-                pieces.append(audio)
+
+                cues.append({
+                    "line": line.id,
+                    "start": round(position / rate, 3),
+                    "end": round((position + len(audio)) / rate, 3),
+                    "text": line.text,
+                    "speaker": speaker.name if speaker else None,
+                })
+
+                if mode == "single":
+                    pieces.append(audio)
+                else:
+                    add(speaker, position, audio)
+
                 position += len(audio)
+
                 if li < len(lines) - 1:
-                    pause = line.pause_ms if line.pause_ms is not None else (project.paragraph_pause_ms if line.ends_paragraph else project.line_pause_ms)
-                    pieces.append(np.zeros(int(rate * pause / 1000), np.float32))
-                    position += len(pieces[-1])
+                    pause = (
+                        line.pause_ms
+                        if line.pause_ms is not None
+                        else (
+                            project.paragraph_pause_ms
+                            if line.ends_paragraph
+                            else project.line_pause_ms
+                        )
+                    )
+
+                    pause_samples = int(rate * pause / 1000)
+
+                    if mode == "single":
+                        pieces.append(
+                            np.zeros(pause_samples, dtype=np.float32)
+                        )
+
+                    position += pause_samples
+
                 done += 1
                 ctx.progress(done / max(total, 1))
-        audio = dsp.sanitize(np.concatenate(pieces) if pieces else np.zeros(0, np.float32))
+
+        if mode == "single":
+            audio = dsp.sanitize(
+                np.concatenate(pieces)
+                if pieces
+                else np.zeros(0, dtype=np.float32)
+            )
+
+        else:
+            def delay_of(speaker: Speaker | None) -> int:
+                """Samples of silence before a speaker's lines: its low-level ``delay_ms`` trim."""
+                return max(0, round(speaker.delay_ms * rate / 1000)) if speaker else 0
+
+            # The longest of the timeline, a track, or a track pushed later by its delay.
+            output_length = max([position] + [len(track) + delay_of(track_speakers.get(key)) for key, track in tracks.items()])
+
+            if mode == "stereo":
+                # Position, distance and space are mixed here; multitrack keeps its channels dry.
+                placed = []
+                for key, track in tracks.items():
+                    speaker = track_speakers.get(key)
+                    if speaker is not None and speaker.quality < 100:
+                        track = dsp.communication(track, rate, speaker.quality)
+                    placed.append(
+                        dsp.spatialize(track, rate)
+                        if speaker is None
+                        else dsp.spatialize(
+                            track,
+                            rate,
+                            position=speaker.position,
+                            distance=speaker.distance,
+                            space=speaker.space,
+                            gain_db=speaker.gain_db,
+                            pan=speaker.pan,
+                            delay_ms=speaker.delay_ms,
+                        )
+                    )
+                # A room rings past the last line, so the file can end a little after the timeline.
+                audio = np.zeros((max([position] + [len(placed_track) for placed_track in placed]), 2), dtype=np.float32)
+                for placed_track in placed:
+                    audio[: len(placed_track)] += placed_track
+
+                audio = dsp.limit(audio)
+
+            else:
+                audio = np.zeros((output_length, 1 + len(major_speakers)), dtype=np.float32)
+
+                for key, track in tracks.items():
+                    speaker = track_speakers.get(key)
+                    channel = speaker_channels.get(speaker.id, 0) if speaker else 0
+                    gain = 10 ** (speaker.gain_db / 20) if speaker else 1.0
+                    start = delay_of(speaker)
+                    audio[start : start + len(track), channel] += track * gain
+
+                audio = dsp.limit(audio)
+
         single = len(parts) == 1 and len(project.chapters) > 1
-        title = f"{project.name} — {parts[0][0].title}" if single and parts[0][0].title else project.name
-        path = self._outputs.new_path({"voice": project.slug, "model": "project", "engine": "project"}, fmt)
+        title = (
+            f"{project.name} — {parts[0][0].title}"
+            if single and parts[0][0].title
+            else project.name
+        )
+
+        # What each channel holds: index 0 of a multitrack is the narration and minor roles.
+        channels = (
+            [{"index": 0, "kind": "mix", "speaker_id": None, "name": None}]
+            + [{"index": speaker_channels[s.id], "kind": "speaker", "speaker_id": s.id, "name": s.name} for s in major_speakers]
+            if mode == "multitrack"
+            else []
+        )
+
+        path = self._outputs.new_path({
+            "voice": project.slug,
+            "model": "project",
+            "engine": "project",
+        }, fmt)
+
         encode(audio, rate, path, fmt)
+
         output = Output(
             id=self._outputs.new_id(),
             kind="project",
@@ -705,12 +846,31 @@ class ProjectService:
             size=path.stat().st_size,
             job_id=ctx.job_id,
             text=None,
-            meta={"project": project.id, "chapters": chapters, "cues": cues, "speakers": sorted({c["speaker"] for c in cues if c["speaker"]}), "names": names},
+            meta={
+                "project": project.id,
+                "chapters": chapters,
+                "cues": cues,
+                "speakers": sorted({
+                    c["speaker"] for c in cues if c["speaker"]
+                }),
+                "names": names,
+                "mode": mode,
+                "speaker_channels": speaker_channels,
+                "channels": channels,
+                "channel_count": int(audio.shape[1]) if getattr(audio, "ndim", 1) == 2 else 1,
+            },
             licence_tags=sorted(tags),
             created_at=now_iso(),
         )
+
         self._outputs.add(output, ctx.job_id)
-        return {"output_id": output.id, "output_ids": [output.id], "duration": round(output.duration, 2), "lines": len(cues)}
+
+        return {
+            "output_id": output.id,
+            "output_ids": [output.id],
+            "duration": round(output.duration, 2),
+            "lines": len(cues),
+        }
 
     def subtitles(self, output_id: str, fmt: str = "srt") -> str:
         """An exported project's cues as SubRip (``srt``) or WebVTT (``vtt``)."""
