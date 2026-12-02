@@ -4,11 +4,13 @@ import { useRouter } from 'vue-router';
 import { urls } from '@/api/client';
 import { useOutputs } from '@/api/queries/outputs';
 import { fetchLineRequest, projectUrls, useProject, useProjectActions } from '@/api/queries/projects';
-import type { ChapterInput, LineInput, Project, ProjectInput, ProjectLine, SpeakerInput } from '@/api/types';
+import type { ChapterInput, LineInput, Output, Project, ProjectInput, ProjectLine, SpeakerInput } from '@/api/types';
+import type { Track } from '@/audio/player';
 import ErrorNotice from '@/components/ErrorNotice.vue';
 import JobCard from '@/components/JobCard.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
 import ProjectSpeakerCard from '@/components/ProjectSpeakerCard.vue';
+import ResultWave from '@/components/ResultWave.vue';
 import { TRAIN_LANGUAGES } from '@/components/capabilities';
 import { useI18n } from '@/i18n';
 import { formatDuration } from '@/format';
@@ -18,7 +20,6 @@ import { usePlayerStore } from '@/stores/player';
 import {
   AppButton,
   AppDialog,
-  Checkbox,
   AppIcon,
   AppMenu,
   AxisPanes,
@@ -404,7 +405,8 @@ function setting<K extends keyof Draft>(key: K, value: Draft[K]) {
 const languageOptions = computed(() => [{ value: '', label: t('projects.languageAny') }, ...TRAIN_LANGUAGES.map((c) => ({ value: c, label: t(`languages.${c}`) }))]);
 const formatOptions = ['wav', 'flac', 'mp3', 'ogg', 'm4a'].map((f) => ({ value: f, label: f.toUpperCase() }));
 const normalizeOptions = computed(() => (['loudness', 'peak', 'none'] as const).map((v) => ({ value: v, label: t(`projects.normalizes.${v}`) })));
-const playExport = (id: string, name: string) => player.play({ key: `export:${id}`, url: urls.output(id), label: name });
+const exportTrack = (o: Output): Track => ({ key: `export:${o.id}`, url: urls.output(o.id), label: o.name });
+const exportProgress = (o: Output) => (player.state.track?.key === exportTrack(o).key && player.state.duration ? player.state.time / player.state.duration : 0);
 
 // -- delete ----------------------------------------------------------------------------------------
 const confirmDelete = ref(false);
@@ -600,11 +602,14 @@ function remove() {
             <p v-if="!exports.length" class="type-body-medium muted">{{ t('projects.noExports') }}</p>
             <ul class="exports">
               <li v-for="o in exports" :key="o.id" class="export">
-                <IconButton :icon="player.isPlaying(`export:${o.id}`) ? icons.Pause : icons.Play" :label="t('results.play')" @click="playExport(o.id, o.name)" />
-                <span class="type-body-medium grow name">{{ o.name }}</span>
-                <span class="type-body-small muted">{{ formatDuration(o.duration) }} · {{ o.format.toUpperCase() }}</span>
-                <a :href="urls.output(o.id, true)" class="link"><IconButton :icon="icons.Download" :label="t('common.download')" /></a>
-                <a :href="projectUrls.subtitles(o.id)" :download="`${o.name}.srt`" class="link"><IconButton :icon="icons.Captions" :label="t('projects.subtitles')" /></a>
+                <div class="line">
+                  <IconButton :icon="player.isPlaying(exportTrack(o).key) ? icons.Pause : icons.Play" :label="t('results.play')" :disabled="o.missing" @click="player.play(exportTrack(o))" />
+                  <span class="type-body-medium grow name">{{ o.name }}</span>
+                  <span class="type-body-small muted">{{ formatDuration(o.duration) }} · {{ o.format.toUpperCase() }}</span>
+                  <a :href="urls.output(o.id, true)" class="link"><IconButton :icon="icons.Download" :label="t('common.download')" /></a>
+                  <a :href="projectUrls.subtitles(o.id)" :download="`${o.name}.srt`" class="link"><IconButton :icon="icons.Captions" :label="t('projects.subtitles')" /></a>
+                </div>
+                <ResultWave :output="o" :progress="exportProgress(o)" @seek="player.seekTrack(exportTrack(o), $event, o.duration)" />
               </li>
             </ul>
           </Surface>
@@ -619,7 +624,7 @@ function remove() {
         <AppButton variant="text" :icon="icons.Trash2" :disabled="!server" @click="confirmDelete = true">{{ t('common.delete') }}</AppButton>
         <AppButton variant="text" :icon="icons.FileText" :disabled="!server" @click="importOpen = true">{{ t('projects.importScript') }}</AppButton>
         <span class="spacer" />
-        <Checkbox v-model="skipRendered" :label="t('projects.skipRendered')" dense />
+        <Switch v-model="skipRendered" :label="t('projects.skipRendered')" inline />
         <AppButton variant="tonal" :icon="icons.Play" :disabled="!chapterTodo || !!renderJob" @click="chapter && render({ chapters: [chapter.id], force: !skipRendered })">{{ t('projects.renderChapter', { n: chapterTodo }) }}</AppButton>
         <AppButton :icon="icons.AudioLines" :disabled="!allTodo || !!renderJob" :loading="actions.render.isPending.value" @click="render({ force: !skipRendered })">{{ t('projects.renderAll', { n: allTodo }) }}</AppButton>
       </div>
@@ -718,7 +723,9 @@ function remove() {
 .grow { flex: 1; min-width: 0; }
 .row-end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--app-space-2); }
 .exports { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--app-space-1); }
-.export { display: flex; align-items: center; gap: var(--app-space-2); min-width: 0; }
+.export { display: flex; flex-direction: column; gap: var(--app-space-1); padding: var(--app-space-2) 0; min-width: 0; }
+.export + .export { border-top: 1px solid var(--md-sys-color-outline-variant); }
+.line { display: flex; align-items: center; gap: var(--app-space-2); min-width: 0; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link { display: inline-flex; color: inherit; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--app-space-2); }
