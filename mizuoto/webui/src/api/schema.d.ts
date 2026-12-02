@@ -3273,6 +3273,12 @@ export interface components {
              * @default false
              */
             allow_missing?: boolean;
+            /**
+             * Mode
+             * @default single
+             * @enum {string}
+             */
+            mode?: "single" | "stereo" | "multitrack";
         };
         /** FromOutput */
         FromOutput: {
@@ -4460,7 +4466,7 @@ export interface components {
             format: "wav" | "flac" | "mp3" | "ogg" | "m4a";
             /**
              * Sample Rate
-             * @default 24000
+             * @default 48000
              */
             sample_rate: number;
             /**
@@ -4523,7 +4529,7 @@ export interface components {
             format?: "wav" | "flac" | "mp3" | "ogg" | "m4a";
             /**
              * Sample Rate
-             * @default 24000
+             * @default 48000
              */
             sample_rate?: number;
             /**
@@ -5012,6 +5018,47 @@ export interface components {
             engine_options?: {
                 [key: string]: unknown;
             };
+            /**
+             * Role Type
+             * @default major
+             * @enum {string}
+             */
+            role_type?: "narration" | "major" | "minor";
+            /**
+             * Position
+             * @default 0
+             */
+            position?: number;
+            /**
+             * Distance
+             * @default 0
+             */
+            distance?: number;
+            /**
+             * Space
+             * @default 100
+             */
+            space?: number;
+            /**
+             * Quality
+             * @default 100
+             */
+            quality?: number;
+            /**
+             * Gain Db
+             * @default 0
+             */
+            gain_db?: number;
+            /**
+             * Pan
+             * @default 0
+             */
+            pan?: number;
+            /**
+             * Delay Ms
+             * @default 0
+             */
+            delay_ms?: number;
         };
         /**
          * Speaker
@@ -5040,6 +5087,47 @@ export interface components {
             engine_options: {
                 [key: string]: unknown;
             };
+            /**
+             * Role Type
+             * @default major
+             * @enum {string}
+             */
+            role_type: "narration" | "major" | "minor";
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+            /**
+             * Distance
+             * @default 0
+             */
+            distance: number;
+            /**
+             * Space
+             * @default 100
+             */
+            space: number;
+            /**
+             * Quality
+             * @default 100
+             */
+            quality: number;
+            /**
+             * Gain Db
+             * @default 0
+             */
+            gain_db: number;
+            /**
+             * Pan
+             * @default 0
+             */
+            pan: number;
+            /**
+             * Delay Ms
+             * @default 0
+             */
+            delay_ms: number;
         };
         /**
          * SpectrogramData
