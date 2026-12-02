@@ -115,23 +115,11 @@ def _fir(samples: np.ndarray, ir: np.ndarray) -> np.ndarray:
     return _convolve(samples, ir, np.fft.rfft(ir, fft_length))[: len(samples)]
 
 
-def communication(samples: np.ndarray, sample_rate: int, quality: float = 100.0) -> np.ndarray:
-    """A communication channel, from an unrecognisable broken line to a clean modern one.
-
-    ``quality``: 100 untouched; 70–80 a mobile call; 40–50 an old telephone; 20–30 an uncanny
-    electronic voice; 0 almost unrecognisable noise. The character fades out above about 80 while
-    the band keeps opening until 100, so the slider is not linear in one single parameter.
-    """
+def _communication_settings(q: float, sample_rate: int) -> tuple[float, float, float, np.ndarray]:
+    """The character and band parameters of ``quality``, plus the FIR that produces them."""
     import numpy as np
 
-    x = np.asarray(samples, dtype=np.float32).reshape(-1)
-    q = min(1.0, max(0.0, float(quality) / 100.0))
-    if q >= 0.995 or len(x) < 16:
-        return x
-
-    # How much of the "broken device" character is left: strongest at 0, gone by quality 80.
     character = max(0.0, (0.8 - q) / 0.8) ** 0.8
-    # The band: an old handset up to 45, a mobile call around 70–80, full range at 100.
     high_open = min(20000.0, sample_rate / 2.0 * 0.95)
     if q <= 0.45:
         narrow = (0.45 - q) / 0.45
@@ -146,8 +134,17 @@ def communication(samples: np.ndarray, sample_rate: int, quality: float = 100.0)
         low = math.exp(math.log(100.0) + (math.log(30.0) - math.log(100.0)) * u)
         high = math.exp(math.log(7000.0) + (math.log(high_open) - math.log(7000.0)) * u)
     high = max(high, low * 1.5)
-    ir = _communication_ir(low, high, 9.0 * character, sample_rate)
+    return character, low, high, _communication_ir(low, high, 9.0 * character, sample_rate)
 
+
+def _communication_chunk(
+    x: np.ndarray, sample_rate: int, character: float, low: float, high: float, ir: np.ndarray, t0: float
+) -> np.ndarray:
+    """One block of the communication channel; ``t0`` keeps the modulators in phase across blocks."""
+    import numpy as np
+
+    if not len(x):
+        return x
     band = _fir(x, ir).astype(np.float64)
 
     # Compression: the line evens out loud and quiet syllables; the newer the link, the less it does.
@@ -166,7 +163,7 @@ def communication(samples: np.ndarray, sample_rate: int, quality: float = 100.0)
     # A slow amplitude modulation, a fast one and two short reflections: the metallic, slightly
     # "possessed" colour of a bad line. They grow much faster than the band limit.
     if character > 0:
-        t = np.arange(len(shaped), dtype=np.float64) / sample_rate
+        t = t0 + np.arange(len(shaped), dtype=np.float64) / sample_rate
         depth = 0.45 * character * character
         shaped = shaped * ((1.0 - depth) + depth * np.cos(2.0 * np.pi * 57.0 * t)).astype(np.float32)
         slow = 0.15 * character
@@ -187,13 +184,53 @@ def communication(samples: np.ndarray, sample_rate: int, quality: float = 100.0)
         gate = _moving_average(np.abs(shaped), max(1, int(0.02 * sample_rate)))
         peak = float(gate.max()) if len(gate) else 0.0
         gate = np.clip(gate / (peak * 0.15), 0.0, 1.0) if peak > 1e-6 else np.zeros_like(gate)
-        noise = np.random.default_rng(20261201).standard_normal(len(shaped)).astype(np.float32)
+        noise = np.random.default_rng(20261201 + int(t0 * 1000)).standard_normal(len(shaped)).astype(np.float32)
         shaped = shaped + _fir(noise, ir) * np.float32(noise_level) * gate.astype(np.float32)
 
-    peak = float(np.max(np.abs(shaped))) if len(shaped) else 0.0
+    return shaped
+
+
+def _peak_limit(x: np.ndarray) -> np.ndarray:
+    """Scale a whole take down to 0.98 before clipping, so block joins keep their level."""
+    import numpy as np
+
+    peak = float(np.max(np.abs(x))) if len(x) else 0.0
     if peak > 0.98:
-        shaped = shaped * np.float32(0.98 / peak)
-    return np.clip(shaped, -1.0, 1.0).astype(np.float32)
+        x *= np.float32(0.98 / peak)
+    return np.clip(x, -1.0, 1.0, out=x)
+
+
+def communication(samples: np.ndarray, sample_rate: int, quality: float = 100.0) -> np.ndarray:
+    """A communication channel, from an unrecognisable broken line to a clean modern one.
+
+    ``quality``: 100 untouched; 70–80 a mobile call; 40–50 an old telephone; 20–30 an uncanny
+    electronic voice; 0 almost unrecognisable noise. The character fades out above about 80 while
+    the band keeps opening until 100, so the slider is not linear in one single parameter.
+
+    A long track is processed in 30 s blocks with a 0.75 s context on each side: a 80-minute take
+    would otherwise need several gigabytes for its float64 intermediates alone.
+    """
+    import numpy as np
+
+    x = np.asarray(samples, dtype=np.float32).reshape(-1)
+    q = min(1.0, max(0.0, float(quality) / 100.0))
+    if q >= 0.995 or len(x) < 16:
+        return x
+
+    character, low, high, ir = _communication_settings(q, sample_rate)
+    chunk = max(1, int(round(30.0 * sample_rate)))
+    if len(x) <= chunk:
+        return _peak_limit(_communication_chunk(x, sample_rate, character, low, high, ir, 0.0))
+
+    context = max(1, int(round(0.75 * sample_rate)))
+    out = np.empty(len(x), dtype=np.float32)
+    for start in range(0, len(x), chunk):
+        end = min(len(x), start + chunk)
+        left = max(0, start - context)
+        right = min(len(x), end + context)
+        piece = _communication_chunk(x[left:right], sample_rate, character, low, high, ir, left / sample_rate)
+        out[start:end] = piece[start - left : end - left]
+    return _peak_limit(out)
 
 
 def _space(space: float) -> tuple[float, float]:
