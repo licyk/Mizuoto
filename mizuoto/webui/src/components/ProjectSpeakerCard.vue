@@ -84,8 +84,7 @@ const spatialChanged = computed(() => position.value !== 0 || distance.value !==
 const signed = (v: number) => (v > 0 ? `+${Math.round(v)}` : `${Math.round(v)}`);
 const spatialSummary = computed(
   () =>
-    `${t('projects.position')} ${signed(position.value)} · ${t('projects.distance')} ${signed(distance.value)} · ${t('projects.space')} ${Math.round(space.value)}` +
-    (quality.value < 100 ? ` · ${t('projects.quality')} ${Math.round(quality.value)}` : ''),
+    `${t('projects.position')} ${signed(position.value)} · ${t('projects.distance')} ${signed(distance.value)} · ${t('projects.space')} ${Math.round(space.value)} · ${t('projects.quality')} ${Math.round(quality.value)}`,
 );
 // Only what this model takes: the rest is kept for another model and not sent.
 const changedParams = computed(() => {
@@ -131,7 +130,7 @@ const languageHint = computed(() => (speaker.value.language && spec.data.value &
       <ParamsPanel v-model:params="params" v-model:options="options" :spec="spec.data.value ?? null" />
     </ExpansionPanel>
     <ExpansionPanel v-model:open="spatialOpen" :label="t('projects.spatial')" :supporting-text="spatialChanged ? spatialSummary : ''" :icon="icons.Waves">
-      <div class="grid">
+      <div class="grid effects">
         <ParamSlider v-model="position" :label="t('projects.position')" :min="-50" :max="50" :step="1" :default-value="0" :format="signed" :help="t('projects.positionHint')" :reset-label="t('common.reset')" />
         <ParamSlider v-model="distance" :label="t('projects.distance')" :min="-50" :max="50" :step="1" :default-value="0" :format="signed" :help="t('projects.distanceHint')" :reset-label="t('common.reset')" />
         <ParamSlider v-model="space" :label="t('projects.space')" :min="0" :max="100" :step="1" :default-value="100" :help="t('projects.spaceHint')" :reset-label="t('common.reset')" />
@@ -148,4 +147,5 @@ const languageHint = computed(() => (speaker.value.language && spec.data.value &
 .grow { flex: 1; min-width: 0; }
 .auto { margin: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--app-space-3); }
+.effects { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--app-space-3) var(--app-space-6); }
 </style>
