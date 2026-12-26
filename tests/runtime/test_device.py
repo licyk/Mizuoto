@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -43,7 +44,8 @@ def test_a_pinned_module_stays_on_the_cpu_in_float64():
     assert model[1].weight.dtype == torch.float64 and module_device(model[1]).type == "cpu"
     assert set(model.state_dict()) == {"0.weight", "0.bias", "1.weight", "1.bias"}  # nothing renamed
     x = torch.randn(2, 4, dtype=torch.float64)
-    assert torch.equal(model[1](x), x @ model[1].weight.T + model[1].bias)
+    linear = cast(torch.nn.Linear, model[1])
+    assert torch.equal(model[1](x), x @ linear.weight.T + linear.bias)
 
 
 def test_cosyvoice3_keeps_its_f0_predictor_on_the_cpu_where_float64_is_missing(tmp_path):

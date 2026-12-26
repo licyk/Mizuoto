@@ -106,7 +106,9 @@ def tokenize_and_map(tokenizer: Any, text: str) -> tuple[list[str], list[int | N
     tokens: list[str] = []
     index_map_from_token_to_text: list[tuple[int, int]] = []
     for word, (word_start, word_end) in zip(words, word2text, strict=True):
-        word_tokens = tokenizer.encode(word, add_special_tokens=False).tokens
+        from mizuoto.text.tokenize.compat import encode_tokens
+
+        word_tokens = encode_tokens(tokenizer, word, add_special_tokens=False)
         if len(word_tokens) == 0 or word_tokens == ["[UNK]"]:
             index_map_from_token_to_text.append((word_start, word_end))
             tokens.append("[UNK]")
@@ -350,10 +352,11 @@ class G2PW:
         from mizuoto.nn.transformer.bert import BertConfig
         from mizuoto.runtime.convert.onnx import read_onnx
         from mizuoto.runtime.loading import load_into
+        from mizuoto.text.tokenize.compat import compile_tokenizer
 
         model_dir = Path(model_dir)
         self.config = read_config(model_dir / "config.py")
-        self.tokenizer = Tokenizer.from_file(str(tokenizer_file))
+        self.tokenizer = compile_tokenizer(Tokenizer.from_file(str(tokenizer_file)))
         self.polyphonic_chars = [line.split("\t") for line in (model_dir / "POLYPHONIC_CHARS.txt").read_text(encoding="utf-8").strip().split("\n")]
         self.monophonic_chars = [line.split("\t") for line in (model_dir / "MONOPHONIC_CHARS.txt").read_text(encoding="utf-8").strip().split("\n")]
         self.labels, self.char2phonemes = (get_char_phoneme_labels if self.config["use_char_phoneme"] else get_phoneme_labels)(self.polyphonic_chars)

@@ -70,7 +70,7 @@ On the CPU nothing is moved and nothing is counted, unless `DeviceService(simula
 - **`policy.py`, `units.py`, `stream.py`**: the VRAM policy, a model's streamable units, and the per-device `Streamer` ([Memory](/docs/development-memory)).
 - **`snapshot.py`**: `snapshot()` digests the process-wide state an engine call must leave alone; the contract suite compares it before and after requests.
 
-The building blocks engines share live beside the runtime: `mizuoto/nn` (DSP bit-exact with torchaudio, librosa and Whisper; flows; transformers; vocoders; codecs; SSL and speaker encoders) and `mizuoto/text` (BPE tokenizers identical to transformers' for the models Mizuoto runs, Whisper's vocabulary, wetext's normaliser).
+The building blocks engines share live beside the runtime: `mizuoto/nn` (DSP bit-exact with torchaudio, librosa and Whisper; flows; transformers; vocoders; codecs; SSL and speaker encoders) and `mizuoto/text` (BPE tokenizers identical to transformers' for the models Mizuoto runs, Whisper's vocabulary, wetext's normaliser). `mizuoto/text/tokenize/compat.py` supports both `tokenizers` 0.20+ and 1.0+: it wraps the BPE `byte_level` construction, `Metaspace`'s placement (`pre_tokenizer` vs `piece_normalizer`), and 1.0's compiled `Tokenizer.compile()` encoding and vocabulary lookups.
 
 ## The request context
 

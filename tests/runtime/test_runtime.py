@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import threading
+from typing import Any, cast
 
 import pytest
 
@@ -104,12 +105,15 @@ def test_cast_ops_compute_in_the_inputs_dtype():
     x = torch.randn(2, 8, generator=torch.Generator().manual_seed(1))
     y = lin(x)
     assert y.dtype == torch.float32
-    assert torch.allclose(y, x @ lin.weight.float().T + lin.bias.float())
+    lin_mod = cast(torch.nn.Linear, lin)
+    assert torch.allclose(y, x @ lin_mod.weight.float().T + lin_mod.bias.float())
 
 
 def test_weight_norm_folds_in_both_formats(tmp_path):
+    from mizuoto.engines.gptsovits.s2_modules import weight_norm
+
     conv = torch.nn.utils.parametrizations.weight_norm(torch.nn.Conv1d(3, 5, 3))
-    old = torch.nn.utils.weight_norm(torch.nn.Conv1d(3, 5, 3))
+    old = weight_norm(torch.nn.Conv1d(3, 5, 3))
     x = torch.randn(1, 3, 10)
     for module in (conv, old):
         folded = loading.fold_weight_norm(module.state_dict())
@@ -120,9 +124,11 @@ def test_weight_norm_folds_in_both_formats(tmp_path):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
 def test_weight_norm_folded_on_a_gpu_is_what_a_live_one_computes_there():
+    from mizuoto.engines.gptsovits.s2_modules import weight_norm
+
     gen = torch.Generator().manual_seed(0)
-    for make in (torch.nn.utils.weight_norm, torch.nn.utils.parametrizations.weight_norm):
-        live = make(torch.nn.Conv1d(64, 96, 5))
+    for make in (weight_norm, torch.nn.utils.parametrizations.weight_norm):
+        live: Any = make(torch.nn.Conv1d(64, 96, 5))
         with torch.no_grad():
             for p in live.parameters():
                 p.copy_(torch.randn(p.shape, generator=gen))

@@ -26,14 +26,18 @@ import re
 from pathlib import Path
 from typing import Any
 
+from mizuoto.text.tokenize.compat import encode_tokens
+
 WETEXT_DIR = Path(__file__).with_name("assets") / "wetext"
 HAN = re.compile(r"[一-鿿]+")
 
 
 class VoxCpmTokenizer:
     def __init__(self, model_dir: Path) -> None:
-        from tokenizers import AddedToken, Tokenizer, decoders, pre_tokenizers
+        from tokenizers import AddedToken, Tokenizer, decoders
         from tokenizers.models import BPE
+
+        from mizuoto.text.tokenize.compat import compile_tokenizer, set_metaspace
 
         model_dir = Path(model_dir)
         data = json.loads((model_dir / "tokenizer.json").read_text(encoding="utf-8"))
@@ -46,7 +50,7 @@ class VoxCpmTokenizer:
         add_prefix_space = config.get("add_prefix_space")
         add_prefix_space = True if add_prefix_space is None else bool(add_prefix_space)
         scheme = ("always" if config.get("legacy", False) else "first") if add_prefix_space else "never"
-        tokenizer.pre_tokenizer = pre_tokenizers.Metaspace(replacement="▁", prepend_scheme=scheme, split=False)
+        set_metaspace(tokenizer, replacement="▁", prepend_scheme=scheme)
         tokenizer.decoder = decoders.Sequence([decoders.Replace("▁", " "), decoders.ByteFallback(), decoders.Fuse()])
         decoder_entries = config.get("added_tokens_decoder") or {}
         added = [decoder_entries[k] for k in sorted(decoder_entries, key=int)]
@@ -63,14 +67,14 @@ class VoxCpmTokenizer:
                 for t in added
             ]
         )
-        self.tokenizer = tokenizer
+        self.tokenizer = compile_tokenizer(tokenizer)
         unk = config.get("unk_token", "<unk>")
-        self.unk_id = tokenizer.token_to_id(unk if isinstance(unk, str) else unk.get("content", "<unk>")) or 0
-        self.multichar = {token for token in tokenizer.get_vocab(with_added_tokens=True) if len(token) >= 2 and all("一" <= c <= "鿿" for c in token)}
+        self.unk_id = self.tokenizer.token_to_id(unk if isinstance(unk, str) else unk.get("content", "<unk>")) or 0
+        self.multichar = {token for token in self.tokenizer.get_vocab(with_added_tokens=True) if len(token) >= 2 and all("一" <= c <= "鿿" for c in token)}
 
     def tokenize(self, text: str) -> list[str]:
         out: list[str] = []
-        for token in self.tokenizer.encode(text, add_special_tokens=False).tokens:
+        for token in encode_tokens(self.tokenizer, text, add_special_tokens=False):
             clean = token.replace("▁", "")
             if clean in self.multichar:
                 out.extend(clean)

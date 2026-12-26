@@ -97,9 +97,9 @@ feat_extractor: !name:matcha.utils.audio.mel_spectrogram
 
 
 def _byte_vocab() -> dict[str, int]:
-    from tokenizers.pre_tokenizers import ByteLevel
+    from mizuoto.text.tokenize.compat import byte_alphabet
 
-    return {ch: i for i, ch in enumerate(sorted(ByteLevel.alphabet()))}
+    return {ch: i for i, ch in enumerate(byte_alphabet())}
 
 
 def _random_state(module: torch.nn.Module, seed: int, scale: float = 0.1) -> dict[str, torch.Tensor]:

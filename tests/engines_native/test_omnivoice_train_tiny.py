@@ -107,16 +107,15 @@ def _flac(path: Path, seconds: float, rate: int, freq: float) -> Path:
 
 @pytest.fixture(scope="module")
 def setup(tmp_path_factory):
-    from tokenizers.pre_tokenizers import ByteLevel
-
     from mizuoto.engines.omnivoice.audio_tokenizer import HiggsAudioTokenizer
     from mizuoto.engines.omnivoice.model import OmniVoiceModel
     from mizuoto.runtime import ops
+    from mizuoto.text.tokenize.compat import byte_alphabet
 
     root = tmp_path_factory.mktemp("tiny-omnivoice-train")
     model = root / "model"
     model.mkdir()
-    vocab = {ch: i for i, ch in enumerate(sorted(ByteLevel.alphabet()))}
+    vocab = {ch: i for i, ch in enumerate(byte_alphabet())}
     (model / "vocab.json").write_text(json.dumps(vocab), encoding="utf-8")
     (model / "merges.txt").write_text("#version: 0.2\n", encoding="utf-8")
     added = {str(len(vocab) + i): {"content": s, "special": True, "normalized": False, "lstrip": False, "rstrip": False, "single_word": False} for i, s in enumerate(SPECIALS)}

@@ -323,9 +323,10 @@ class QwenTokenizer:
 
         from mizuoto.text.tokenize.bpe import load_bpe
 
-        self.bpe = load_bpe(folder)
         specials = ["<|endoftext|>", *(COSYVOICE3_SPECIALS if version == 3 else COSYVOICE2_SPECIALS)]
-        self.bpe.tokenizer.add_special_tokens([AddedToken(t, special=True, normalized=False) for t in specials])
+        bpe = load_bpe(folder)
+        bpe.add_special_tokens([AddedToken(t, special=True, normalized=False) for t in specials])
+        self.bpe = bpe
 
     def encode(self, text: str) -> list[int]:
         return self.bpe.encode(text)

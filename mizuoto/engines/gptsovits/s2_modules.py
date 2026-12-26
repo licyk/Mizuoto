@@ -374,16 +374,20 @@ def build_discriminator(version: str) -> MultiPeriodDiscriminator:
 # -- training forwards --------------------------------------------------------------------------
 
 
-@torch.jit.script
+fused_add_tanh_sigmoid_multiply = torch.jit.CompilationUnit(
+    """
 def fused_add_tanh_sigmoid_multiply(input_a: torch.Tensor, input_b: torch.Tensor, n_channels: torch.Tensor) -> torch.Tensor:
-    """``commons.fused_add_tanh_sigmoid_multiply``, scripted as upstream's is: TorchScript differentiates it
-    symbolically, and its gradients differ from eager autograd's in the last bits."""
     n_channels_int = n_channels[0]
     in_act = input_a + input_b
     t_act = torch.tanh(in_act[:, :n_channels_int, :])
     s_act = torch.sigmoid(in_act[:, n_channels_int:, :])
     acts = t_act * s_act
     return acts
+"""
+).fused_add_tanh_sigmoid_multiply
+"""``commons.fused_add_tanh_sigmoid_multiply``, scripted as upstream's is: TorchScript differentiates it
+symbolically, and its gradients differ from eager autograd's in the last bits. Built with ``CompilationUnit``
+because ``torch.jit.script`` is deprecated (and no longer exported by ``torch.jit`` in torch 2.16)."""
 
 
 def wn_forward(wn: Any, x: torch.Tensor, x_mask: torch.Tensor, g: torch.Tensor | None = None) -> torch.Tensor:

@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from mizuoto.text.tokenize.compat import byte_level_post_processor_cls, byte_level_pre_tokenizer_cls, compile_tokenizer, tokenizers_v1
+
 QWEN2_PATTERN = r"""(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"""
 MISTRAL_FIX_PATTERN = (
     r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*"
@@ -28,22 +30,27 @@ class BpeTokenizer:
 
     def __init__(self, tokenizer: Any) -> None:
         self.tokenizer = tokenizer
+        self.compiled = compile_tokenizer(tokenizer)
 
     def encode(self, text: str) -> list[int]:
-        return self.tokenizer.encode(text, add_special_tokens=False).ids
+        return self.compiled.encode(text, add_special_tokens=False).ids
 
     def decode(self, ids: list[int], skip_special_tokens: bool = False) -> str:
-        return self.tokenizer.decode(ids, skip_special_tokens=skip_special_tokens)
+        return self.compiled.decode(ids, skip_special_tokens=skip_special_tokens)
 
     def token_to_id(self, token: str) -> int:
-        tid = self.tokenizer.token_to_id(token)
+        tid = self.compiled.token_to_id(token)
         if tid is None:
             raise KeyError(f"{token!r} is not in the vocabulary")
         return tid
 
     @property
     def vocab_size(self) -> int:
-        return self.tokenizer.get_vocab_size(with_added_tokens=True)
+        return self.compiled.get_vocab_size(with_added_tokens=True)
+
+    def add_special_tokens(self, tokens: list[Any]) -> None:
+        self.tokenizer.add_special_tokens(tokens)
+        self.compiled = compile_tokenizer(self.tokenizer)
 
 
 def load_bpe(folder: Path, mistral_fix: bool = False) -> BpeTokenizer:
@@ -60,32 +67,44 @@ def load_bpe(folder: Path, mistral_fix: bool = False) -> BpeTokenizer:
     else:
         tok = qwen2_from_files(folder / "vocab.json", folder / "merges.txt", folder / "tokenizer_config.json")
     if mistral_fix:
-        tok.pre_tokenizer = pre_tokenizers.Sequence(  # type: ignore[assignment]
-            [pre_tokenizers.Split(Regex(MISTRAL_FIX_PATTERN), behavior="isolated"), pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)]
-        )
+        parts: list[Any] = [pre_tokenizers.Split(Regex(MISTRAL_FIX_PATTERN), behavior="isolated")]
+        if not tokenizers_v1():
+            parts.append(byte_level_pre_tokenizer_cls()(add_prefix_space=False, use_regex=False))
+        tok.pre_tokenizer = pre_tokenizers.Sequence(parts)  # type: ignore[assignment]
     return BpeTokenizer(tok)
 
 
-def qwen2_from_files(vocab_path: Path, merges_path: Path, config_path: Path | None = None) -> Any:
-    from tokenizers import AddedToken, Regex, Tokenizer, decoders, normalizers, pre_tokenizers, processors
+def byte_level_bpe_model(vocab: dict[str, int], merges: list[Any], **kwargs: Any) -> Any:
+    """``models.BPE`` with byte-level encoding: built into ``BPE`` on 1.0, a ``ByteLevel`` pre-tokeniser on 0.x."""
     from tokenizers.models import BPE
+
+    if tokenizers_v1():
+        return BPE(vocab=vocab, merges=merges, byte_level=True, **kwargs)
+    return BPE(vocab=vocab, merges=merges, **kwargs)
+
+
+def qwen2_from_files(vocab_path: Path, merges_path: Path, config_path: Path | None = None) -> Any:
+    from tokenizers import AddedToken, Regex, Tokenizer, decoders, normalizers, pre_tokenizers
 
     vocab = json.loads(Path(vocab_path).read_text(encoding="utf-8"))
     merges = read_merges(merges_path)
-    tok = Tokenizer(BPE(vocab=vocab, merges=merges, dropout=None, unk_token=None, continuing_subword_prefix="", end_of_word_suffix="", fuse_unk=False, byte_fallback=False))
+    tok = Tokenizer(
+        byte_level_bpe_model(vocab=vocab, merges=merges, dropout=None, unk_token=None, continuing_subword_prefix="", end_of_word_suffix="", fuse_unk=False, byte_fallback=False)
+    )
     tok.normalizer = normalizers.NFC()  # type: ignore[assignment]
+    parts: list[Any] = [pre_tokenizers.Split(Regex(QWEN2_PATTERN), behavior="isolated", invert=False)]
+    if not tokenizers_v1():
+        parts.append(byte_level_pre_tokenizer_cls()(add_prefix_space=False, use_regex=False))
     tok.pre_tokenizer = pre_tokenizers.Sequence(  # type: ignore[assignment]
-        [
-            pre_tokenizers.Split(Regex(QWEN2_PATTERN), behavior="isolated", invert=False),
-            pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False),
-        ]
+        parts
     )
     tok.decoder = decoders.ByteLevel()  # type: ignore[assignment]
-    tok.post_processor = processors.ByteLevel(trim_offsets=False)  # type: ignore[assignment]
+    if not tokenizers_v1():
+        tok.post_processor = byte_level_post_processor_cls()(trim_offsets=False)  # type: ignore[assignment]
     if config_path is not None and Path(config_path).is_file():
         config = json.loads(Path(config_path).read_text(encoding="utf-8"))
         added = sorted(((int(i), t) for i, t in (config.get("added_tokens_decoder") or {}).items()), key=lambda x: x[0])
-        for tid, t in added:
+        for _, t in added:
             token = AddedToken(
                 t["content"],
                 single_word=t.get("single_word", False),
@@ -98,7 +117,9 @@ def qwen2_from_files(vocab_path: Path, merges_path: Path, config_path: Path | No
                 tok.add_special_tokens([token])
             else:
                 tok.add_tokens([token])
-            got = tok.token_to_id(t["content"])
+        compiled = compile_tokenizer(tok)
+        for tid, t in added:
+            got = compiled.token_to_id(t["content"])
             if got != tid:
                 raise ValueError(f"Added token {t['content']!r} got id {got}, the model expects {tid}")
     return tok

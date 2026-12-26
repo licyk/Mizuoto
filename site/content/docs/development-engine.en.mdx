@@ -209,7 +209,7 @@ The runtime finds an implementation by id (`get_engine` in `mizuoto/runtime/engi
   ```toml
   [project]
   name = "mizuoto-fishspeech"
-  dependencies = ["mizuoto", "tokenizers>=0.20", "safetensors"]
+  dependencies = ["mizuoto", "tokenizers>=0.20,<2", "safetensors"]
 
   [project.entry-points."mizuoto.engines"]
   fishspeech = "mizuoto_fishspeech:FishSpeechEngine"

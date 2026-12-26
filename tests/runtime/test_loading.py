@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -48,10 +49,14 @@ def test_loading_for_a_device_keeps_the_checkpoints_tensors(pickle):
         loading.load_into(net, sd)
         assert placement.settle([SimpleNamespace(load_device="cuda:0", module=net)]) == 0
     assert net.a.weight is weight and weight.requires_grad and not weight.is_inference()
-    assert _shares(net.a.weight, sd["a.weight"]) and _shares(net.b.weight, sd["b.weight"])
-    assert not _shares(net.scale, sd["scale"])  # buffers are copied
+    a_w = cast(torch.Tensor, sd["a.weight"])
+    b_w = cast(torch.Tensor, sd["b.weight"])
+    assert _shares(net.a.weight, a_w) and _shares(net.b.weight, b_w)
+    s_val = cast(torch.Tensor, sd["scale"])
+    assert not _shares(cast(torch.Tensor, net.scale), s_val)  # buffers are copied
     for k, v in _weights().items():
-        assert torch.equal(net.state_dict()[k], v)
+        sk = cast(torch.Tensor, net.state_dict()[k])
+        assert torch.equal(sk, v)
 
 
 def test_weights_the_cpu_computes_with_are_copied(pickle):
@@ -190,8 +195,9 @@ def test_cast_before_loading_gives_what_module_to_gives():
     want, have = expected.state_dict(keep_vars=True), got.state_dict(keep_vars=True)
     assert want.keys() == have.keys()
     for k in want:
-        assert want[k].dtype == have[k].dtype and torch.equal(want[k], have[k]), k
-    assert got.rope.dtype == torch.bfloat16 and torch.equal(got.rope, expected.rope)  # computed when built: rounded as before
+        wk, hk = cast(torch.Tensor, want[k]), cast(torch.Tensor, have[k])
+        assert want[k].dtype == have[k].dtype and torch.equal(wk, hk), k
+    assert got.rope.dtype == torch.bfloat16 and torch.equal(cast(torch.Tensor, got.rope), cast(torch.Tensor, expected.rope))  # computed when built: rounded as before
     assert got.positions.dtype == torch.int64
     assert got.rotary.inv_freq.dtype == torch.float32 and torch.equal(got.rotary.inv_freq, expected.rotary.inv_freq)  # its _apply decides
 

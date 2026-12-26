@@ -50,7 +50,7 @@ dependencies = [
     # Resampling as librosa does it (soxr_hq); wheels for every platform.
     "soxr>=0.3",
     # BPE tokenizers without transformers (mizuoto.text.tokenize).
-    "tokenizers>=0.20",
+    "tokenizers>=0.20,<2",
     # Chinese for F5-TTS: segmentation and pinyin (the versions its reference used; outputs depend on them).
     "pypinyin==0.55.0",
     "rjieba==0.2.1",
@@ -149,6 +149,11 @@ known-first-party = ["mizuoto", "mizuoto_fishspeech", "mizuoto_indextts"]
 # Copied verbatim from torchaudio (see the ruff exemption above).
 include = ["mizuoto/nn/dsp/kaldi.py"]
 rules = { invalid-argument-type = "ignore", no-matching-overload = "ignore" }
+
+[[tool.ty.overrides]]
+# torch = pytest.importorskip("torch") types values as Any on some torch builds and as Tensor | Module on others (torch 2.16).
+include = ["tests/runtime/test_device.py", "tests/runtime/test_loading.py", "tests/runtime/test_memory.py", "tests/runtime/test_runtime.py"]
+rules = { redundant-cast = "ignore" }
 
 [tool.ty.environment]
 python-version = "3.10"

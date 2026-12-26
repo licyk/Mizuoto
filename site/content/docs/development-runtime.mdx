@@ -70,7 +70,7 @@ icon: Cpu
 - **`policy.py`、`units.py`、`stream.py`**：显存策略、模型可流式加载的单元，以及每个设备一个的 `Streamer`（[显存与内存](/docs/development-memory)）。
 - **`snapshot.py`**：`snapshot()` 对引擎调用必须保持不变的进程级状态做摘要；契约套件在请求前后比较它。
 
-引擎共用的构件放在运行时旁边：`mizuoto/nn`（与 torchaudio、librosa、Whisper 逐位一致的 DSP，流模型，transformer，声码器，编解码器，SSL 和说话人编码器）和 `mizuoto/text`（对 Mizuoto 运行的模型与 transformers 结果一致的 BPE 分词器、Whisper 词表、wetext 规范化器）。
+引擎共用的构件放在运行时旁边：`mizuoto/nn`（与 torchaudio、librosa、Whisper 逐位一致的 DSP，流模型，transformer，声码器，编解码器，SSL 和说话人编码器）和 `mizuoto/text`（对 Mizuoto 运行的模型与 transformers 结果一致的 BPE 分词器、Whisper 词表、wetext 规范化器）。`mizuoto/text/tokenize/compat.py` 同时兼容 `tokenizers` 0.20+ 与 1.0+：按版本封装 BPE `byte_level` 构造、`Metaspace` 的位置（`pre_tokenizer` 与 `piece_normalizer`），以及 1.0 的 `Tokenizer.compile()` 编译态编码与词表查询。
 
 ## 请求上下文
 

@@ -64,16 +64,19 @@ def _random_state(module: torch.nn.Module, seed: int) -> dict[str, torch.Tensor]
 
 
 def _tokenizer(root: Path) -> int:
-    from tokenizers import Tokenizer, decoders, models, pre_tokenizers
-    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers import Tokenizer, decoders
 
-    vocab = {ch: i for i, ch in enumerate(sorted(ByteLevel.alphabet()))}
-    tok = Tokenizer(models.BPE(vocab=vocab, merges=[]))
-    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    from mizuoto.text.tokenize.bpe import byte_level_bpe_model
+    from mizuoto.text.tokenize.compat import byte_alphabet, byte_level_pre_tokenizer_cls, compile_tokenizer, tokenizers_v1
+
+    vocab = {ch: i for i, ch in enumerate(byte_alphabet())}
+    tok = Tokenizer(byte_level_bpe_model(vocab=vocab, merges=[]))
+    if not tokenizers_v1():
+        tok.pre_tokenizer = byte_level_pre_tokenizer_cls()(add_prefix_space=False)
     tok.decoder = decoders.ByteLevel()
     tok.add_special_tokens([*SPECIALS, *SEMANTIC])
     tok.save(str(root / "tokenizer.json"))
-    return tok.get_vocab_size(with_added_tokens=True)
+    return compile_tokenizer(tok).get_vocab_size(with_added_tokens=True)
 
 
 @pytest.fixture(scope="module")

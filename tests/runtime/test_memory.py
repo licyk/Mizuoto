@@ -4,7 +4,7 @@ weights rest as meta tensors there, so a unit read outside its ``forward`` fails
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -692,7 +692,12 @@ def test_checkpointing_gives_the_same_gradients_with_private_generators():
         for b in blocks:
             h = b(h)
         h.square().sum().backward()
-        return [p.grad.clone() for p in blocks.parameters()] + [x.grad.clone()], torch.rand(3, generator=gen)
+        grads_out: list[torch.Tensor] = []
+        for p in blocks.parameters():
+            assert p.grad is not None
+            grads_out.append(p.grad.clone())
+        assert x.grad is not None
+        return grads_out + [x.grad.clone()], torch.rand(3, generator=gen)
 
     plain, after = grads(0)
     for every in (1, 2):
@@ -786,7 +791,7 @@ def test_a_streamed_frozen_linear_gives_the_resident_gradients():
     g = torch.randn(y1.shape, generator=gen)
     y1.backward(g)
     y2.backward(g)
-    assert torch.equal(x1.grad, x2.grad)
+    assert torch.equal(cast(torch.Tensor, x1.grad), cast(torch.Tensor, x2.grad))
 
 
 def test_streamed_frozen_weights_stay_in_ram_when_the_model_moves():
@@ -810,11 +815,14 @@ def test_streamed_frozen_weights_stay_in_ram_when_the_model_moves():
     moved = stream_frozen([model[0], model[1]], "meta")  # a device that is not the CPU
     assert moved == 2 * (16 + 4) * 4 and model[0].streamed == torch.device("meta")
     place(model, "meta")
-    assert model[0].weight.device.type == "cpu" and model[1].base_layer.bias.device.type == "cpu"
-    assert model[1].lora_A.weight.device.type == "meta" and model[2].weight.device.type == "meta"
-    assert model[0].weight.shape == (4, 4) and model[1].base_layer.weight.shape == (4, 4)
+    bl = cast(torch.nn.Linear, cast(Any, model[1]).base_layer)
+    assert model[0].weight.device.type == "cpu" and bl.bias is not None and bl.bias.device.type == "cpu"
+    lora_a = cast(torch.nn.Linear, model[1].lora_A)
+    assert lora_a.weight.device.type == "meta" and model[2].weight.device.type == "meta"
+    assert model[0].weight.shape == (4, 4) and cast(torch.nn.Linear, model[1].base_layer).weight.shape == (4, 4)
     x = torch.randn(3, 4)
-    w, b = model[1].base_layer.weight, model[1].base_layer.bias
+    lin1 = bl
+    w, b = lin1.weight, lin1.bias
     assert torch.equal(streamed_linear(x, w, b, torch.device("cpu")), torch.nn.functional.linear(x, w, b))
 
 

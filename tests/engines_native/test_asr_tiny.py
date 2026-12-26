@@ -45,18 +45,22 @@ MAX_LENGTH = 24
 
 
 def _tokenizer(root: Path) -> dict[str, int | None]:
-    from tokenizers import AddedToken, Tokenizer, decoders, models, pre_tokenizers
-    from tokenizers.pre_tokenizers import ByteLevel
+    from tokenizers import AddedToken, Tokenizer, decoders
 
-    vocab = {ch: i for i, ch in enumerate(sorted(ByteLevel.alphabet()))}
-    tok = Tokenizer(models.BPE(vocab=vocab, merges=[]))
-    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    from mizuoto.text.tokenize.bpe import byte_level_bpe_model
+    from mizuoto.text.tokenize.compat import byte_alphabet, byte_level_pre_tokenizer_cls, compile_tokenizer, tokenizers_v1
+
+    vocab = {ch: i for i, ch in enumerate(byte_alphabet())}
+    tok = Tokenizer(byte_level_bpe_model(vocab=vocab, merges=[]))
+    if not tokenizers_v1():
+        tok.pre_tokenizer = byte_level_pre_tokenizer_cls()(add_prefix_space=False)
     tok.decoder = decoders.ByteLevel()
     tok.add_special_tokens(SPECIALS)
     tok.add_tokens([AddedToken(t, normalized=True) for t in TIMESTAMPS])
     tok.save(str(root / "tokenizer.json"))
     (root / "tokenizer_config.json").write_text(json.dumps({"clean_up_tokenization_spaces": True}))
-    return {t: tok.token_to_id(t) for t in [*SPECIALS, TIMESTAMPS[0]]}
+    compiled = compile_tokenizer(tok)
+    return {t: compiled.token_to_id(t) for t in [*SPECIALS, TIMESTAMPS[0]]}
 
 
 @pytest.fixture(scope="module")

@@ -64,8 +64,10 @@ class WhisperText:
     def __init__(self, folder: Path) -> None:
         from tokenizers import Tokenizer
 
+        from mizuoto.text.tokenize.compat import compile_tokenizer
+
         path = folder / "tokenizer.json"
-        self.tokenizer = Tokenizer.from_file(str(path))
+        self.tokenizer = compile_tokenizer(Tokenizer.from_file(str(path)))
         raw = json.loads(path.read_text(encoding="utf-8"))
         self.special_ids = {int(t["id"]) for t in raw.get("added_tokens") or [] if t.get("special")}
         config_path = folder / "tokenizer_config.json"

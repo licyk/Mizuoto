@@ -313,7 +313,9 @@ class TextPreprocessor:
         if self._tokenizer is None:
             from tokenizers import Tokenizer
 
-            self._tokenizer = Tokenizer.from_file(str(self.frontend.paths.bert_dir / "tokenizer.json"))
+            from mizuoto.text.tokenize.compat import compile_tokenizer
+
+            self._tokenizer = compile_tokenizer(Tokenizer.from_file(str(self.frontend.paths.bert_dir / "tokenizer.json")))
         return self._tokenizer
 
     def preprocess(self, text: str, lang: str, text_split_method: str, version: str = "v2") -> list[dict[str, Any]]:

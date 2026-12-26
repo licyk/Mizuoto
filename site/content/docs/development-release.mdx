@@ -16,7 +16,7 @@ Mizuoto 是一个环境：核心、API、命令行、Web UI 和每个引擎的�
 | --- | --- | --- |
 | Web 与命令行 | fastapi（≥ 0.115.3）、starlette（≥ 0.40）、uvicorn、websockets、python-socketio、pydantic 2、httpx、typer（&lt; 0.28）、rich、tomli-w、tomli（Python &lt; 3.11）、send2trash | Starlette 0.40 起 `FileResponse` 支持 Range，播放器可以拖动；uvicorn 要有 websockets 才能处理 WebSocket；typer 锁上限，因为命令行用到它的私有模块 |
 | 音频 | av（PyAV）、numpy | 解码、编码、重采样都用 PyAV，其余用 numpy；不调用 ffmpeg 或 sox 程序 |
-| 运行时 | torch（≥ 2.8）、safetensors、soxr、tokenizers | torch 的构建由用户选（见下）；soxr 是 librosa 调用的同一个重采样器；tokenizers 构建与 transformers 相同的 BPE |
+| 运行时 | torch（≥ 2.8）、safetensors、soxr、tokenizers（≥ 0.20，< 2） | torch 的构建由用户选（见下）；soxr 是 librosa 调用的同一个重采样器；tokenizers 构建与 transformers 相同的 BPE（`mizuoto.text.tokenize.compat` 同时兼容 0.20+ 与 1.0+ 的组件与 `CompiledTokenizer` 接口，编码 ids 一致） |
 | 文本 | pypinyin、rjieba、jieba、opencc、kaldifst、inflect、tiktoken、regex、wordsegment、budoux、ToJyutping、fasttext-predict（Python 3.14 上为 fasttext-predict-v2：源码相同，发布了 3.14 的 wheel）、pyyaml | 很多版本是**锁定**的（如 `pypinyin==0.55.0`、`opencc==1.4.2`、`inflect==7.3.1`）：引擎的输出依赖这些版本，换版本会改变音素和音频 |
 
 需要接受许可的包各自带少量依赖：`mizuoto-fishspeech` 需要 tokenizers 和 safetensors，`mizuoto-indextts` 需要 sentencepiece。它们也写明自己直接导入、Mizuoto 已经带来的包（torch 和 numpy；`mizuoto-indextts` 还有 pyyaml 和 tiktoken），版本范围与 Mizuoto 相同，这样自己的依赖不靠 Mizuoto 的依赖成立。
