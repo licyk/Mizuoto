@@ -35,7 +35,8 @@ def channels_of(path: Path):
 
     with av.open(str(path)) as c:
         stream = c.streams.audio[0]
-        resampler = av.AudioResampler(format="fltp", layout=stream.layout.name, rate=stream.rate)
+        cc = stream.codec_context
+        resampler = av.AudioResampler(format="fltp", layout=cc.layout, rate=cc.rate)
         parts = [f.to_ndarray() for frame in c.decode(stream) for f in resampler.resample(frame)]
         parts += [f.to_ndarray() for f in resampler.resample(None)]
     return np.concatenate(parts, axis=1)

@@ -45,7 +45,8 @@ def probe(path: Path) -> AudioProbe:
                 raise ValidationError(f"{path.name} has no audio", {"path": str(path)})
             s = c.streams.audio[0]
             duration = float(s.duration * s.time_base) if s.duration is not None and s.time_base is not None else (c.duration / 1_000_000 if c.duration else None)
-            return AudioProbe(sample_rate=int(s.rate or 0), channels=int(s.channels or 1), duration=duration, codec=s.codec_context.name, container=c.format.name)
+            cc = s.codec_context
+            return AudioProbe(sample_rate=int(cc.rate or 0), channels=int(cc.channels or 1), duration=duration, codec=cc.name, container=c.format.name)
     except (av.error.FFmpegError, OSError) as e:
         raise ValidationError(f"{path.name} is not a readable audio file: {e}", {"path": str(path)}) from e
 
@@ -60,7 +61,7 @@ def decode(path: Path, sample_rate: int | None = None) -> tuple[np.ndarray, int]
             if not c.streams.audio:
                 raise ValidationError(f"{path.name} has no audio", {"path": str(path)})
             stream = c.streams.audio[0]
-            rate = sample_rate or int(stream.rate or 0) or 24000
+            rate = sample_rate or int(stream.codec_context.rate or 0) or 24000
             resampler = av.AudioResampler(format="flt", layout="mono", rate=rate)
             parts = [f.to_ndarray().reshape(-1) for frame in c.decode(stream) for f in resampler.resample(frame)]
             parts += [f.to_ndarray().reshape(-1) for f in resampler.resample(None)]
@@ -135,7 +136,7 @@ def encode(samples: np.ndarray, sample_rate: int, path: Path, fmt: OutputFormat 
     with av.open(str(tmp), "w", format=container_fmt) as c:
         stream = c.add_stream(codec, rate=rate)
         assert isinstance(stream, av.AudioStream)
-        stream.layout = layout
+        stream.codec_context.layout = layout
         target_format = stream.codec_context.format.name if stream.codec_context.format else "s16"
         rs = av.AudioResampler(format=target_format, layout=layout, rate=rate)
         for frame in _frames(data, sample_rate, layout):

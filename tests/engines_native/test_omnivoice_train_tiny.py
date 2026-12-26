@@ -98,6 +98,7 @@ def _flac(path: Path, seconds: float, rate: int, freq: float) -> Path:
     av = pytest.importorskip("av")
     with av.open(str(path), "w") as c:
         stream = c.add_stream("flac", rate=rate, layout="mono")
+        assert isinstance(stream, av.AudioStream)
         frame = av.AudioFrame.from_ndarray(_tone(seconds, rate, freq)[None], format="s16", layout="mono")
         frame.rate = rate
         for packet in [*stream.encode(frame), *stream.encode(None)]:
